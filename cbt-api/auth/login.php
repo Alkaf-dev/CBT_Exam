@@ -1,0 +1,33 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../_bootstrap.php';
+
+method('POST');
+
+$identifier = trim((string) input('identifier', input('email', input('username', ''))));
+$password = (string) input('password', '');
+
+if ($identifier === '' || $password === '') {
+    fail('Email/username dan password wajib diisi.');
+}
+
+$stmt = db()->prepare('SELECT * FROM users WHERE (username = ? OR email = ?) AND deleted_at IS NULL LIMIT 1');
+$stmt->execute([$identifier, $identifier]);
+$user = $stmt->fetch();
+
+if (!$user || !password_verify($password, $user['password_hash'])) {
+    fail('Email atau password salah.', 401);
+}
+
+if ($user['status'] === 'suspended') {
+    fail('Akun Anda sedang disuspend.', 403, ['suspended' => true]);
+}
+
+$_SESSION['uid'] = (int) $user['id'];
+
+$upd = db()->prepare('UPDATE users SET last_login_at = NOW(), last_active_at = NOW() WHERE id = ?');
+$upd->execute([(int) $user['id']]);
+
+ok(['user' => publicUser($user), 'profile' => profileFor($user)], 'Login berhasil.');

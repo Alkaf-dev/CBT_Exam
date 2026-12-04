@@ -1,0 +1,12 @@
+# Allow PHP execution and direct access to uploaded files
+Options -Indexes
+<IfModule mod_rewrite.c>
+    RewriteEngine Off
+</IfModule>
+
+# Ensure uploads are served as static files
+<FilesMatch "\.(jpg|jpeg|png|gif|webp|svg)$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=31536000"
+    </IfModule>
+</FilesMatch>

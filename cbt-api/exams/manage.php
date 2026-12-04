@@ -1,0 +1,201 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../_bootstrap.php';
+
+$user = requireAuth();
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+if ($method === 'GET') {
+    $uid = (int) $user['id'];
+    $studentId = $user['role'] === 'santri' ? (string) (studentIdForUser($uid) ?? 0) : '0';
+
+    $sql = "SELECT e.*, s.name AS mapel, s.kode AS kode,
+                   (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ')
+                      FROM exam_classes ec JOIN classes c ON c.id = ec.class_id
+                     WHERE ec.exam_id = e.id) AS kelas,
+                   (SELECT sem.name FROM semesters sem WHERE sem.id = e.semester_id) AS semester,
+                   (SELECT sem.semester_ke FROM semesters sem WHERE sem.id = e.semester_id) AS semester_ke,
+                   (SELECT t.name FROM academic_years t WHERE t.id = (SELECT sem.academic_year_id FROM semesters sem WHERE sem.id = e.semester_id)) AS tahun_ajaran,
+                   (SELECT es.status FROM exam_sessions es
+                     WHERE es.exam_id = e.id AND es.student_id = ?
+                     ORDER BY es.id DESC LIMIT 1) AS session_status,
+                   (SELECT er.nilai FROM exam_results er
+                     WHERE er.exam_id = e.id AND er.student_id = ?
+                     ORDER BY er.id DESC LIMIT 1) AS nilai
+            FROM exams e
+            LEFT JOIN subjects s ON s.id = e.subject_id
+            WHERE e.deleted_at IS NULL
+            ORDER BY e.tanggal DESC, e.id DESC";
+
+    $stmt = db()->prepare($sql);
+    $stmt->execute([$studentId, $studentId]);
+    $rows = $stmt->fetchAll();
+
+    $out = [];
+    foreach ($rows as $e) {
+        $out[] = [
+            'id' => (int) $e['id'],
+            'subject_id' => (int) $e['subject_id'],
+            'semester_id' => (int) $e['semester_id'],
+            'created_by' => (int) $e['created_by'],
+            'judul' => $e['judul'],
+            'tipe' => $e['tipe'],
+            'mapel' => $e['mapel'],
+            'kode' => $e['kode'],
+            'kelas' => $e['kelas'] ?? '',
+            'deskripsi' => $e['deskripsi'],
+            'durasi' => (int) $e['durasi'],
+            'tanggal' => $e['tanggal'],
+            'jam_mulai' => $e['jam_mulai'],
+            'jam_selesai' => $e['jam_selesai'],
+            'kkm' => (float) $e['kkm'],
+            'acak_soal' => (int) $e['acak_soal'],
+            'acak_opsi' => (int) $e['acak_opsi'],
+            'status' => $e['status'],
+            'semester' => $e['semester'],
+            'semester_ke' => $e['semester_ke'] !== null ? (int) $e['semester_ke'] : null,
+            'tahun_ajaran' => $e['tahun_ajaran'],
+            'session_status' => $e['session_status'],
+            'nilai' => $e['nilai'] !== null ? (float) $e['nilai'] : null,
+            'created_at' => $e['created_at'],
+        ];
+    }
+
+    ok($out, 'OK');
+}
+
+if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
+    requireAdmin();
+
+    $subjectId = (int) input('subject_id', 0);
+    if ($subjectId <= 0) {
+        fail('subject_id wajib diisi.');
+    }
+
+    $classIds = input('class_ids', []);
+    if (!is_array($classIds)) {
+        $classIds = [];
+    }
+    $classIds = array_values(array_filter(array_map('intval', $classIds)));
+
+    if ($method === 'POST') {
+        $judul = trim((string) input('judul', ''));
+        if ($judul === '') {
+            fail('judul wajib diisi.');
+        }
+
+        $semesterId = (int) input('semester_id', activeSemesterId());
+        $createdBy = (int) input('created_by', $user['id']);
+        $teacherId = input('teacher_id');
+
+        db()->beginTransaction();
+        try {
+            $ins = db()->prepare('INSERT INTO exams (subject_id, semester_id, created_by, judul, tipe, deskripsi, durasi, tanggal, jam_mulai, jam_selesai, kkm, acak_soal, acak_opsi, status)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $ins->execute([
+                $subjectId,
+                $semesterId,
+                $createdBy,
+                $judul,
+                trim((string) input('tipe', 'STS')) ?: 'STS',
+                input('deskripsi'),
+                (int) input('durasi', 90),
+                (string) input('tanggal', date('Y-m-d')),
+                (string) input('jam_mulai', '07:30'),
+                (string) input('jam_selesai', '09:30'),
+                (float) input('kkm', 75),
+                (int) (bool) input('acak_soal', 0),
+                (int) (bool) input('acak_opsi', 0),
+                in_array((string) input('status', 'draft'), ['draft', 'aktif', 'selesai'], true) ? (string) input('status', 'draft') : 'draft',
+            ]);
+            $examId = (int) db()->lastInsertId();
+
+            $ec = db()->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)');
+            foreach ($classIds as $cid) {
+                $ec->execute([$examId, $cid]);
+            }
+
+            db()->commit();
+            ok(['id' => $examId], 'Ujian berhasil dibuat.');
+        } catch (Throwable $e) {
+            db()->rollBack();
+            fail('Gagal membuat ujian: ' . $e->getMessage(), 500);
+        }
+    }
+
+    $id = (int) input('id', $_GET['id'] ?? 0);
+    if ($id <= 0) {
+        fail('id wajib diisi.');
+    }
+
+    db()->beginTransaction();
+    try {
+        $fields = ['subject_id = ?'];
+        $values = [$subjectId];
+        $optional = [
+            'judul' => fn($v) => trim((string) $v),
+            'tipe' => fn($v) => trim((string) $v),
+            'deskripsi' => fn($v) => $v,
+            'tanggal' => fn($v) => (string) $v,
+            'jam_mulai' => fn($v) => (string) $v,
+            'jam_selesai' => fn($v) => (string) $v,
+            'status' => fn($v) => in_array((string) $v, ['draft', 'aktif', 'selesai'], true) ? (string) $v : 'draft',
+        ];
+        foreach ($optional as $f => $cast) {
+            $v = input($f);
+            if ($v !== null) {
+                $fields[] = "$f = ?";
+                $values[] = $cast($v);
+            }
+        }
+        if (input('durasi') !== null) {
+            $fields[] = 'durasi = ?';
+            $values[] = (int) input('durasi');
+        }
+        if (input('kkm') !== null) {
+            $fields[] = 'kkm = ?';
+            $values[] = (float) input('kkm');
+        }
+        if (input('semester_id') !== null) {
+            $fields[] = 'semester_id = ?';
+            $values[] = (int) input('semester_id');
+        }
+        if (input('acak_soal') !== null) {
+            $fields[] = 'acak_soal = ?';
+            $values[] = (int) (bool) input('acak_soal');
+        }
+        if (input('acak_opsi') !== null) {
+            $fields[] = 'acak_opsi = ?';
+            $values[] = (int) (bool) input('acak_opsi');
+        }
+
+        $values[] = $id;
+        db()->prepare('UPDATE exams SET ' . implode(', ', $fields) . ', updated_at = NOW() WHERE id = ? AND deleted_at IS NULL')->execute($values);
+
+        db()->prepare('DELETE FROM exam_classes WHERE exam_id = ?')->execute([$id]);
+        $ec = db()->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)');
+        foreach ($classIds as $cid) {
+            $ec->execute([$id, $cid]);
+        }
+
+        db()->commit();
+        ok(['id' => $id], 'Ujian diperbarui.');
+    } catch (Throwable $e) {
+        db()->rollBack();
+        fail('Gagal memperbarui ujian: ' . $e->getMessage(), 500);
+    }
+}
+
+if ($method === 'DELETE') {
+    requireAdmin();
+    $id = (int) ($_GET['id'] ?? input('id', 0));
+    if ($id <= 0) {
+        fail('id wajib diisi.');
+    }
+    db()->prepare('UPDATE exams SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?')->execute([$id]);
+    ok(null, 'Ujian dihapus.');
+}
+
+fail('Method not allowed', 405);

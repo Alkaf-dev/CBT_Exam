@@ -1,0 +1,59 @@
+@import url('https://fonts.googleapis.com/css2?family=Zalando+Sans:ital,wght@0,200..900;1,200..900&display=swap');
+@import 'tailwindcss';
+@import "tw-fade";
+@import "@flaticon/flaticon-uicons/css/all/all.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@utility text-trim {
+  text-box: trim-both cap alphabetic;
+}
+
+@font-face {
+  font-family: 'Cabinet Grotesk';
+  src: url(/src/assets/fonts/CabinetGrotesk-Variable.ttf);
+}
+
+:root {
+  /* color-scheme: light; */
+  --page: #f3f3f3;
+  --primary: #fff;
+  --ink: #000;
+  --th-yellow: #eed39f;
+  --th-blue: #a0cbdf;
+  --th-rose: #dfa0b1;
+  --th-green: #aad0bf;
+  --th-purple: #b6b2d5;
+  --th-grey: #5c5c5c;
+  --th-offgrey: #d9d9d9;
+  --th-gray: #646464;
+}
+
+@theme inline {
+  --font-sans: 'Zalando Sans', ui-sans-serif, system-ui, sans-serif; 
+  --font-title: 'Cabinet Grotesk', ui-sans-serif, system-ui, sans-serif; 
+  --color-page: var(--page);
+  --color-primary: var(--primary);
+  --color-ink: var(--ink);
+  --color-line: var(--th-offgrey);
+  --color-th-yellow: var(--th-yellow);
+  --color-th-blue: var(--th-blue);
+  --color-th-blue-dark: color-mix(in oklab, black 20%, var(--th-blue));
+  --color-th-blue-darker: color-mix(in oklab, black 50%, var(--th-blue));
+  --color-th-rose: var(--th-rose);
+  --color-th-rose-dark: color-mix(in oklab, black 20%, var(--th-rose));
+  --color-th-rose-darker: color-mix(in oklab, black 50%, var(--th-rose));
+  --color-th-green: var(--th-green);
+  --color-th-green-dark: color-mix(in oklab, black 20%, var(--th-green));
+  --color-th-purple: var(--th-purple);
+  --color-th-grey: var(--th-grey);
+  --color-th-offgrey: var(--th-offgrey);
+  --color-th-gray: var(--th-gray);
+}
+
+@layer base {
+  html { background-color: var(--page); }
+  body { @apply bg-page font-sans text-ink antialiased; }
+  :focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 45%, transparent); outline-offset: 2px; }
+  i[class*="fi"] { line-height: 70%; }
+}

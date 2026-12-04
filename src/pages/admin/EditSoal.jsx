@@ -1,0 +1,875 @@
+  import { useEffect, useState } from 'react'
+  import { useParams, useSearchParams } from 'react-router'
+  import { ButtonUni } from '../../components/atom/Button'
+  import { CardUni } from '../../components/atom/Card'
+  import { OptionSelectionDot } from '../../components/atom/OptionSelectionDot'
+  import { SegmentedControl, SegmentedOption } from '../../components/atom/SegmentControl'
+  import { useTransitionNavigate } from '../../context/TransitionContext'
+  import { useCBTStore } from '../../data/store/useCBTStore'
+  import { apiRequest } from '../../api/client'
+  
+  const questionTypes = ['Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Isian Singkat', 'Isian Paragraf']
+  const tabs = ['pertanyaan', 'jawaban', 'setelan']
+  const tabLabels = { pertanyaan: 'Pertanyaan', jawaban: 'Jawaban', setelan: 'Setelan' }
+  const inputClassName = 'h-10 w-full rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey'
+  
+  const editorTypeToDb = {
+    'Pilihan Ganda': 'pg',
+    'Pilihan Ganda Kompleks': 'pg-kompleks',
+    'Isian Singkat': 'isian',
+    'Isian Paragraf': 'esai',
+  }
+  const dbTypeToEditor = {
+    pg: 'Pilihan Ganda',
+    'pg-kompleks': 'Pilihan Ganda Kompleks',
+    isian: 'Isian Singkat',
+    esai: 'Isian Paragraf',
+  }
+  
+  
+  function createQuestion(id) {
+    return {
+      id,
+      title: 'Pertanyaan Tanpa Judul',
+      type: 'Pilihan Ganda',
+      options: ['Opsi 1', 'Opsi 2', 'Opsi 3', 'Opsi 4'],
+      correctOptions: [0],
+      answer: '',
+      points: 10,
+      image: '',
+    }
+  }
+  
+  function QuestionEditorCard({
+    question,
+    index,
+    onUpdate,
+    onUpdateOption,
+    onToggleCorrect,
+    onAddOption,
+    onRemoveOption,
+    onDuplicate,
+    onDelete,
+    onImage,
+  }) {
+    const isChoice = question.type === 'Pilihan Ganda' || question.type === 'Pilihan Ganda Kompleks'
+    const imageInputId = `question-image-${question.id}`
+  
+    return (
+      <CardUni className="h-max overflow-hidden rounded-2xl p-0">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-primary text-sm text-th-grey">
+            {index + 1}
+          </span>
+          <input
+            aria-label={`Pertanyaan ${index + 1}`}
+            value={question.title}
+            onChange={(event) => onUpdate({ title: event.target.value })}
+            className="h-10 min-w-32 flex-1 border-b border-line bg-page px-3 text-sm text-ink outline-none focus:border-th-blue"
+          />
+          <input
+            id={imageInputId}
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={(event) => onImage(event.target.files?.[0])}
+          />
+          <label
+            htmlFor={imageInputId}
+            title="Tambah gambar"
+            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-lg text-th-grey hover:bg-page"
+          >
+            <i className="fi fi-rr-picture" aria-hidden="true" />
+          </label>
+          <select
+            aria-label={`Jenis soal ${index + 1}`}
+            value={question.type}
+            onChange={(event) => onUpdate({ type: event.target.value })}
+            className="h-10 min-w-40 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey"
+          >
+            {questionTypes.map((type) => <option key={type}>{type}</option>)}
+          </select>
+        </div>
+  
+        <div className="flex flex-col border-b border-line">
+          {question.image && (
+            <div className="p-4">
+              <img src={question.image} alt="Gambar soal" className="max-h-64 w-full rounded-xl object-contain" />
+            </div>
+          )}
+  
+          {isChoice ? (
+            <div className="flex flex-col py-2">
+              {question.options.map((option, optionIndex) => {
+                const isCorrect = question.correctOptions.includes(optionIndex)
+                return (
+                  <div
+                    key={`${question.id}-${optionIndex}`}
+                    className={`relative group flex min-h-10 items-center gap-3 px-8 transition-colors hover: ${
+                      isCorrect ? 'bg-th-blue/15' : ''
+                    }`}
+                  >
+                    <i className="fi fi-sr-grip-dots-vertical text-xs text-th-grey opacity-0 absolute left-3 group-hover:opacity-100" aria-hidden="true" />
+                    <OptionSelectionDot
+                      as="button"
+                      type="button"
+                      isSelected={isCorrect}
+                      aria-label={`${isCorrect ? 'Hapus' : 'Tandai'} ${option} sebagai jawaban benar`}
+                      onClick={() => onToggleCorrect(optionIndex)}
+                    />
+                    <span className="min-w-0 flex-1 flex items-center group-hover:border-b border-line has-focus:border-th-blue">
+                      <input
+                        aria-label={`Opsi ${optionIndex + 1}`}
+                        value={option}
+                        size={Math.max(option.length, 1)}
+                        onChange={(event) => onUpdateOption(optionIndex, event.target.value)}
+                        className="h-10 w-auto max-w-full min-w-0 bg-transparent px-1 text-sm text-th-grey outline-none"
+                      />
+                      {isCorrect && <i className="fi fi-rr-check text-xs text-th-blue-dark" aria-hidden="true" />}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Hapus opsi ${optionIndex + 1}`}
+                      onClick={() => onRemoveOption(optionIndex)}
+                      className="flex size-7 shrink-0 items-center justify-center text-lg text-ink"
+                    >
+                      <i className='fi fi-rr-cross-small'></i>
+                    </button>
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                onClick={onAddOption}
+                className="flex h-10 items-center gap-3 px-8 text-sm text-th-offgrey hover:text-th-grey"
+              >
+                <span className="size-4 rounded-full border border-line" />
+                Tambahkan opsi
+              </button>
+            </div>
+          ) : question.type === 'Isian Singkat' ? (
+            <input
+              aria-label={`Jawaban soal ${index + 1}`}
+              value={question.answer}
+              onChange={(event) => onUpdate({ answer: event.target.value })}
+              placeholder="Teks Jawaban Singkat"
+              className="m-4 h-14 rounded-xl border border-line bg-primary px-5 text-sm outline-none focus:border-th-blue"
+            />
+          ) : (
+            <textarea
+              aria-label={`Jawaban soal ${index + 1}`}
+              value={question.answer}
+              onChange={(event) => onUpdate({ answer: event.target.value })}
+              placeholder="Teks Jawaban Panjang"
+              className="m-4 min-h-20 resize-y rounded-xl border border-line bg-primary px-5 py-4 text-sm outline-none focus:border-th-blue"
+            />
+          )}
+        </div>
+  
+        <footer className="flex items-center justify-between p-4">
+          <label className="flex items-center gap-2 text-sm text-th-grey">
+            <input
+              aria-label={`Poin pertanyaan ${index + 1}`}
+              type="number"
+              min="0"
+              value={question.points}
+              onChange={(event) => onUpdate({ points: Number(event.target.value) || 0 })}
+              className="w-12 border-b border-line bg-transparent text-center text-sm outline-none focus:border-th-blue"
+            />
+            Poin
+          </label>
+          <div className="flex items-center gap-3">
+            <button type="button" aria-label="Duplikasi soal" onClick={onDuplicate} className="text-lg text-th-grey hover:text-ink">
+              <i className="fi fi-rr-copy" aria-hidden="true" />
+            </button>
+            <button type="button" aria-label="Hapus soal" onClick={onDelete} className="text-lg text-th-grey hover:text-th-rose-darker">
+              <i className="fi fi-rr-trash" aria-hidden="true" />
+            </button>
+          </div>
+        </footer>
+      </CardUni>
+    )
+  }
+  
+  function EditSoal() {
+    const { examId = 'new' } = useParams()
+    const [searchParams, setSearchParams] = useSearchParams()
+    const transitionNavigate = useTransitionNavigate()
+    const setPreviewExam = useCBTStore((state) => state.setPreviewExam)
+    const userData = useCBTStore((state) => state.userData)
+    const isSuperAdmin = userData?.role === 'super_admin'
+    const availableTabs = isSuperAdmin ? tabs : ['pertanyaan', 'jawaban']
+    const requestedTab = searchParams.get('tab')
+    const tab = availableTabs.includes(requestedTab) ? requestedTab : 'pertanyaan'
+  
+    const [examMeta, setExamMeta] = useState({ title: 'Memuat...', subtitle: '', status: 'draft', subject_id: 0, class_ids: [] })
+    const [subjects, setSubjects] = useState([])
+    const [classes, setClasses] = useState([])
+    const [questions, setQuestions] = useState(() => [createQuestion(1)])
+    const [nextQuestionId, setNextQuestionId] = useState(2)
+    const [saveMsg, setSaveMsg] = useState('')
+  
+    const [participants, setParticipants] = useState([])
+    const [selectedSessionId, setSelectedSessionId] = useState('')
+    const [reviewQuestions, setReviewQuestions] = useState([])
+    const [reviewFilter, setReviewFilter] = useState('essay')
+  
+    const [settings, setSettings] = useState({
+      subject_id: '',
+      class_id: '',
+      tipe: 'STS',
+      judul: '',
+      date: '',
+      startTime: '07:30',
+      endTime: '09:30',
+      durasi: 90,
+      kkm: 75,
+      status: 'draft',
+    })
+    const [settingsMessage, setSettingsMessage] = useState('')
+  
+    const loadExamData = async () => {
+      if (!examId || examId === 'new') return
+      const [resExams, resMaster, resQuestions, resResults] = await Promise.all([
+        apiRequest('/exams/manage.php'),
+        apiRequest('/academic/master.php'),
+        apiRequest(`/exams/questions.php?exam_id=${examId}`),
+        apiRequest(`/sessions/results.php?exam_id=${examId}`),
+      ])
+  
+      const allSubjects = resMaster.data?.subjects || []
+      const allClasses = resMaster.data?.classes || []
+      setSubjects(allSubjects)
+      setClasses(allClasses)
+  
+      const found = (resExams.data || []).find((e) => String(e.id) === String(examId))
+      if (found) {
+        const firstClassName = (found.kelas || '').split(',')[0].trim()
+        const matchedClass = allClasses.find((c) => c.name === firstClassName)
+  
+        setExamMeta({
+          title: found.mapel,
+          subtitle: `${found.tipe}-${found.kode}-${found.kelas || '12'}-${String(found.tanggal).slice(0, 4)}-Semester ${found.semester}`,
+          status: found.status,
+        })
+        setSettings({
+          subject_id: String(found.subject_id || ''),
+          class_id: String(matchedClass?.id || allClasses[0]?.id || ''),
+          tipe: found.tipe || 'STS',
+          judul: found.judul || '',
+          date: found.tanggal || '',
+          startTime: found.jam_mulai || '07:30',
+          endTime: found.jam_selesai || '09:30',
+          durasi: found.durasi || 90,
+          kkm: found.kkm || 75,
+          status: found.status || 'draft',
+        })
+      }
+  
+      const dbQuestions = resQuestions.data || []
+      if (dbQuestions.length > 0) {
+        const mapped = dbQuestions.map((q, idx) => {
+          const opts = Array.isArray(q.opsi) && q.opsi.length > 0 ? q.opsi : ['Opsi 1', 'Opsi 2', 'Opsi 3', 'Opsi 4']
+          let correctOptions = []
+          if (q.tipe === 'pg') {
+            const i = opts.indexOf(q.kunci)
+            correctOptions = i >= 0 ? [i] : [0]
+          } else if (q.tipe === 'pg-kompleks' && Array.isArray(q.kunci)) {
+            correctOptions = q.kunci.map((k) => opts.indexOf(k)).filter((i) => i >= 0)
+          }
+          return {
+            id: q.id || idx + 1,
+            title: q.pertanyaan || '',
+            type: dbTypeToEditor[q.tipe] || 'Pilihan Ganda',
+            options: opts,
+            correctOptions,
+            answer: typeof q.kunci === 'string' ? q.kunci : '',
+            points: Number(q.poin) || 10,
+            image: q.gambar || '',
+          }
+        })
+        setQuestions(mapped)
+        setNextQuestionId(Math.max(...mapped.map((m) => Number(m.id) || 0), 0) + 1)
+      }
+  
+      const listResults = resResults.data || []
+      setParticipants(listResults)
+      if (listResults.length > 0) {
+        const firstSess = String(listResults[0].session_id)
+        setSelectedSessionId(firstSess)
+        loadStudentReview(firstSess)
+      }
+    }
+  
+    const loadStudentReview = async (sessId) => {
+      if (!sessId) return
+      const res = await apiRequest(`/sessions/results.php?session_id=${sessId}`)
+      const ansList = (res.data?.answers || []).map((a) => ({
+        id: a.question_id,
+        title: a.pertanyaan,
+        type: dbTypeToEditor[a.tipe] || 'Pilihan Ganda',
+        options: (a.options || []).map((o) => o.teks_opsi),
+        correctOption: (a.options || []).findIndex((o) => Number(o.is_correct) === 1),
+        selectedOption: (a.options || []).findIndex((o) => (a.selected_option_ids || []).includes(Number(o.id))),
+        answer: a.answer_text || '',
+        points: Number(a.max_poin) || 10,
+        score: a.poin_diperoleh !== null ? String(a.poin_diperoleh) : '',
+      }))
+      setReviewQuestions(ansList)
+    }
+  
+    useEffect(() => {
+      const init = async () => {
+        await loadExamData()
+      }
+      init()
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [examId])
+  
+    const exam = examMeta
+    const totalPoints = questions.reduce((total, question) => total + Number(question.points || 0), 0)
+    const studentScore = reviewQuestions.reduce((total, question) => total + (Number(question.score) || 0), 0)
+    const currentParticipantIndex = participants.findIndex(
+      (p) => String(p.session_id) === String(selectedSessionId)
+    )
+    const filteredReviewQuestions = reviewQuestions.filter((q) =>
+      reviewFilter === 'essay'
+        ? q.type === 'Isian Singkat' || q.type === 'Isian Paragraf'
+        : q.type === 'Pilihan Ganda' || q.type === 'Pilihan Ganda Kompleks'
+    )
+  
+    const changeTab = (nextTab) => {
+      setSearchParams({ tab: nextTab })
+    }
+  
+    const updateQuestion = (questionId, updates) => {
+      setQuestions((current) => current.map((question) =>
+        question.id === questionId ? { ...question, ...updates } : question
+      ))
+    }
+  
+    const updateOption = (questionId, optionIndex, value) => {
+      setQuestions((current) => current.map((question) => {
+        if (question.id !== questionId) return question
+        return {
+          ...question,
+          options: question.options.map((option, index) => index === optionIndex ? value : option),
+        }
+      }))
+    }
+  
+    const toggleCorrectOption = (questionId, optionIndex) => {
+      setQuestions((current) => current.map((question) => {
+        if (question.id !== questionId) return question
+        const currentCorrect = question.correctOptions
+        const correctOptions = question.type === 'Pilihan Ganda Kompleks'
+          ? currentCorrect.includes(optionIndex)
+            ? currentCorrect.filter((index) => index !== optionIndex)
+            : [...currentCorrect, optionIndex]
+          : [optionIndex]
+        return { ...question, correctOptions }
+      }))
+    }
+  
+    const addQuestion = () => {
+      setQuestions((current) => [...current, createQuestion(nextQuestionId)])
+      setNextQuestionId((current) => current + 1)
+    }
+  
+    const duplicateQuestion = (question) => {
+      setQuestions((current) => {
+        const index = current.findIndex((item) => item.id === question.id)
+        const duplicate = { ...question, id: nextQuestionId, options: [...question.options], correctOptions: [...question.correctOptions] }
+        return [...current.slice(0, index + 1), duplicate, ...current.slice(index + 1)]
+      })
+      setNextQuestionId((current) => current + 1)
+    }
+  
+    const removeQuestion = (questionId) => {
+      setQuestions((current) => current.filter((question) => question.id !== questionId))
+    }
+  
+    const addQuestionImage = async (questionId, file) => {
+      if (!file) return
+      const fd = new FormData()
+      fd.append('image', file)
+      const res = await apiRequest('/exams/upload_image.php', { method: 'POST', body: fd })
+      updateQuestion(questionId, { image: res.data.url })
+    }
+  
+    const saveAllQuestions = async () => {
+      const payloadQuestions = questions.map((q) => {
+        const tipe = editorTypeToDb[q.type] || 'pg'
+        let kunci = q.answer
+        if (tipe === 'pg') {
+          kunci = q.options[q.correctOptions[0]] || ''
+        } else if (tipe === 'pg-kompleks') {
+          kunci = q.correctOptions.map((idx) => q.options[idx]).filter(Boolean)
+        }
+        return {
+          tipe,
+          pertanyaan: q.title,
+          gambar: q.image || null,
+          opsi: q.type.startsWith('Pilihan Ganda') ? q.options : [],
+          kunci,
+          poin: Number(q.points) || 0,
+        }
+      })
+      await apiRequest('/exams/questions.php', {
+        method: 'POST',
+        body: { exam_id: Number(examId), questions: payloadQuestions },
+      })
+      setSaveMsg('Seluruh soal berhasil disimpan ke database!')
+      setTimeout(() => setSaveMsg(''), 4000)
+    }
+  
+    const updateReviewQuestion = (questionId, updates) => {
+      setReviewQuestions((current) => current.map((question) =>
+        question.id === questionId ? { ...question, ...updates } : question
+      ))
+    }
+  
+    const saveStudentGrades = async () => {
+      if (!selectedSessionId) return
+      await apiRequest('/sessions/results.php', {
+        method: 'PUT',
+        body: {
+          session_id: Number(selectedSessionId),
+          grades: reviewQuestions.map((q) => ({
+            question_id: q.id,
+            poin_diperoleh: Number(q.score) || 0,
+          })),
+        },
+      })
+      setSaveMsg('Nilai santri berhasil diperbarui!')
+      setTimeout(() => setSaveMsg(''), 4000)
+    }
+  
+    const selectStudent = (nextSessionId) => {
+      setSelectedSessionId(nextSessionId)
+      loadStudentReview(nextSessionId)
+    }
+  
+    const clearStudentAnswers = () => {
+      setReviewQuestions((current) => current.map((question) => ({
+        ...question,
+        selectedOption: null,
+        answer: '',
+        score: '',
+      })))
+    }
+  
+    const saveSettings = async () => {
+      await apiRequest('/exams/manage.php', {
+        method: 'PUT',
+        body: {
+          id: Number(examId),
+          subject_id: Number(settings.subject_id),
+          class_ids: settings.class_id ? [Number(settings.class_id)] : [],
+          tipe: settings.tipe,
+          judul: settings.judul,
+          tanggal: settings.date,
+          jam_mulai: settings.startTime,
+          jam_selesai: settings.endTime,
+          durasi: Number(settings.durasi) || 90,
+          kkm: Number(settings.kkm) || 75,
+          status: settings.status,
+        },
+      })
+      setSettingsMessage('Pengaturan & status ujian berhasil disimpan ke database.')
+      loadExamData()
+    }
+  
+    const deleteExam = async () => {
+      if (!window.confirm('Yakin ingin menghapus ujian ini?')) return
+      await apiRequest(`/exams/manage.php?id=${examId}`, { method: 'DELETE' })
+      transitionNavigate('/admin/daftar-ujian')
+    }
+  
+    const openExamPreview = () => {
+      const previewQuestions = questions.map((question) => ({
+        id: `preview-soal-${question.id}`,
+        tipe: editorTypeToDb[question.type] || 'pg',
+        pertanyaan: question.title,
+        gambar: question.image || null,
+        opsi: question.type.startsWith('Pilihan Ganda') ? question.options : [],
+        kunci: question.correctOptions.map((optionIndex) => question.options[optionIndex]).filter(Boolean),
+        poin: Number(question.points) || 0,
+      }))
+  
+      setPreviewExam({
+        id: `preview-${examId}`,
+        adminExamId: examId,
+        mapel: exam.title,
+        judul: settings.judul || exam.title,
+        tipe: settings.tipe || 'STS',
+        kelas: '12',
+        tanggal: settings.date,
+        durasi: Number(settings.durasi) || 60,
+        status: 'aktif',
+        soal: previewQuestions,
+        isAdminPreview: true,
+      })
+      transitionNavigate('/ujian/preview')
+    }
+  
+    return (
+      <>
+        <header className="flex flex-col justify-between gap-5 md:flex-row md:items-start">
+          <div>
+            <h1 className="text-4xl font-bold font-title">{exam.title}</h1>
+            <p className="mt-1 text-lg text-th-grey">{exam.subtitle}</p>
+          </div>
+          <SegmentedControl value={tab} onChange={changeTab} className="w-auto">
+            {availableTabs.map((value) => (
+              <SegmentedOption key={value} value={value}>{tabLabels[value]}</SegmentedOption>
+            ))}
+          </SegmentedControl>
+        </header>
+  
+        {tab === 'pertanyaan' && (
+          <>
+            <div className="flex items-center justify-between rounded-2xl bg-primary px-5 py-4 text-th-blue-dark">
+              <p className="text-sm font-medium">
+                Total poin : {totalPoints} {saveMsg && <span className="ml-3 text-xs text-ink">• {saveMsg}</span>}
+              </p>
+              <div className="flex items-center gap-3">
+                <ButtonUni type="button" onClick={saveAllQuestions} className="h-9 rounded-lg bg-th-blue px-4 text-xs font-bold text-th-blue-darker">
+                  Simpan Soal
+                </ButtonUni>
+                <button
+                  type="button"
+                  aria-label="Preview ujian"
+                  onClick={openExamPreview}
+                  className="text-lg text-th-grey hover:text-ink"
+                >
+                  <i className="fi fi-rr-eye" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+  
+  
+            <section className="flex flex-col gap-4">
+              {questions.map((question, index) => (
+                <QuestionEditorCard
+                  key={question.id}
+                  question={question}
+                  index={index}
+                  onUpdate={(updates) => updateQuestion(question.id, updates)}
+                  onUpdateOption={(optionIndex, value) => updateOption(question.id, optionIndex, value)}
+                  onToggleCorrect={(optionIndex) => toggleCorrectOption(question.id, optionIndex)}
+                  onAddOption={() => updateQuestion(question.id, {
+                    options: [...question.options, `Opsi ${question.options.length + 1}`],
+                  })}
+                  onRemoveOption={(optionIndex) => updateQuestion(question.id, {
+                    options: question.options.filter((_, index) => index !== optionIndex),
+                    correctOptions: question.correctOptions
+                      .filter((index) => index !== optionIndex)
+                      .map((index) => index > optionIndex ? index - 1 : index),
+                  })}
+                  onDuplicate={() => duplicateQuestion(question)}
+                  onDelete={() => removeQuestion(question.id)}
+                  onImage={(file) => addQuestionImage(question.id, file)}
+                />
+              ))}
+              <ButtonUni type="button" onClick={addQuestion} className="mx-auto gap-3 border border-line bg-primary px-6 py-3 text-sm text-th-grey">
+                Tambah Pertanyaan <i className="fi fi-rr-plus" aria-hidden="true" />
+              </ButtonUni>
+            </section>
+          </>
+        )}
+  
+        {tab === 'jawaban' && (
+          <div className="flex flex-col gap-4 mb-auto">
+            {/* Baris 1: Navigasi Siswa (< 1 dari N >) & Hapus Jawaban */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-primary px-5 py-3">
+              <div className="flex items-center gap-5">
+                <button
+                  type="button"
+                  aria-label="Santri sebelumnya"
+                  disabled={currentParticipantIndex <= 0}
+                  onClick={() => {
+                    const prev = participants[currentParticipantIndex - 1]
+                    if (prev) selectStudent(String(prev.session_id))
+                  }}
+                  className="text-th-grey disabled:text-th-offgrey cursor-pointer disabled:cursor-default"
+                >
+                  <i className="fi fi-rr-angle-left" aria-hidden="true" />
+                </button>
+                <span className="text-sm text-th-grey">
+                  {participants.length > 0 ? currentParticipantIndex + 1 : 0}{' '}
+                  <span className="mx-2">dari</span> {participants.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Santri berikutnya"
+                  disabled={currentParticipantIndex < 0 || currentParticipantIndex >= participants.length - 1}
+                  onClick={() => {
+                    const next = participants[currentParticipantIndex + 1]
+                    if (next) selectStudent(String(next.session_id))
+                  }}
+                  className="text-th-grey disabled:text-th-offgrey cursor-pointer disabled:cursor-default"
+                >
+                  <i className="fi fi-rr-angle-right" aria-hidden="true" />
+                </button>
+              </div>
+              <button
+                type="button"
+                aria-label="Hapus jawaban santri"
+                onClick={clearStudentAnswers}
+                className="text-lg text-th-grey hover:text-th-rose-darker cursor-pointer"
+              >
+                <i className="fi fi-rr-trash" aria-hidden="true" />
+              </button>
+            </div>
+  
+            {/* Baris 2: Kiri (Dropdown Siswa + Simpan) | Tengah (Total Poin) | Kanan (PG / Essay) */}
+            <div className="grid grid-cols-1 items-center gap-4 md:grid-cols-3">
+              <div className="flex flex-wrap items-center gap-2 justify-self-start">
+                <div className="relative flex items-center">
+                  <select
+                    aria-label="Pilih santri"
+                    value={selectedSessionId}
+                    onChange={(event) => selectStudent(event.target.value)}
+                    className="h-10 w-56 rounded-lg border border-line bg-primary pl-3 pr-10 text-sm text-th-grey outline-none focus:border-th-grey"
+                  >
+                    {participants.length > 0 ? participants.map((p) => (
+                      <option key={p.session_id} value={p.session_id}>{p.nama_santri}</option>
+                    )) : <option value="">Belum ada peserta mengumpulkan</option>}
+                  </select>
+                  <span
+                    aria-label={reviewQuestions.some((question) => question.score === '') ? 'Belum dinilai' : 'Sudah dinilai'}
+                    className={`absolute right-8 size-2.5 rounded-full pointer-events-none ${
+                      reviewQuestions.some((question) => question.score === '') ? 'bg-th-rose' : ''
+                    }`}
+                  />
+                </div>
+                {participants.length > 0 && (
+                  <ButtonUni
+                    type="button"
+                    onClick={saveStudentGrades}
+                    className="h-10 shrink-0 rounded-lg bg-th-blue px-3.5 text-xs font-bold text-th-blue-darker"
+                  >
+                    Simpan
+                  </ButtonUni>
+                )}
+              </div>
+  
+              <p className="text-sm font-medium text-th-blue-dark whitespace-nowrap md:justify-self-center">
+                {studentScore} dari {totalPoints} poin {saveMsg && <span className="ml-2 text-xs text-ink">• {saveMsg}</span>}
+              </p>
+  
+              <SegmentedControl
+                value={reviewFilter}
+                onChange={setReviewFilter}
+                className="w-auto md:justify-self-end"
+              >
+                <SegmentedOption className="whitespace-nowrap px-4" value="pg">Pilihan Ganda</SegmentedOption>
+                <SegmentedOption className="whitespace-nowrap px-4" value="essay">Essay</SegmentedOption>
+              </SegmentedControl>
+            </div>
+  
+            {/* Baris 3: Daftar Seluruh Soal Terfilter (Scrollable ke Bawah) */}
+            {participants.length === 0 ? (
+              <p className="rounded-2xl bg-primary py-10 text-center text-sm text-th-grey">
+                Belum ada santri yang mengumpulkan ujian ini.
+              </p>
+            ) : filteredReviewQuestions.length === 0 ? (
+              <p className="rounded-2xl bg-primary py-10 text-center text-sm text-th-grey">
+                Tidak ada soal {reviewFilter === 'essay' ? 'Essay / Isian' : 'Pilihan Ganda'} pada ujian ini.
+              </p>
+            ) : (
+              <section className="flex flex-col gap-5 pb-10">
+                {filteredReviewQuestions.map((item, idx) => {
+                  const isWrongAnswer = item.score !== '' && Number(item.score) < item.points
+                  const isFullScore = item.score !== '' && Number(item.score) >= item.points
+                  return (
+                    <CardUni key={item.id} className="h-max overflow-hidden rounded-2xl p-0">
+                      <header className="flex items-center justify-between gap-4 border-b border-line p-5">
+                        <div className="flex min-w-0 flex-1 items-center gap-4">
+                          <span
+                            className={`flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-medium ${
+                              isWrongAnswer
+                                ? 'bg-th-rose text-th-rose-darker'
+                                : isFullScore
+                                ? 'bg-th-blue text-th-blue-darker'
+                                : 'border border-line bg-primary text-th-grey'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                          <h2 className="min-w-0 flex-1 text-sm font-medium text-th-grey">
+                            {item.title}
+                          </h2>
+                        </div>
+  
+                        <div className="flex shrink-0 items-center gap-2 text-sm text-th-grey">
+                          <input
+                            aria-label={`Nilai soal ${idx + 1}`}
+                            type="number"
+                            min="0"
+                            max={item.points}
+                            value={item.score !== '' ? Number(item.score) : ''}
+                            onChange={(event) => updateReviewQuestion(item.id, { score: event.target.value })}
+                            className="w-12 border-b border-line bg-transparent text-center text-sm text-th-grey outline-none focus:border-th-blue"
+                          />
+                          <span>/ {item.points}</span>
+                        </div>
+                      </header>
+  
+  
+                      {item.type === 'Pilihan Ganda' || item.type === 'Pilihan Ganda Kompleks' ? (
+                        <div className="flex flex-col py-2">
+                          {item.options.map((option, optionIndex) => {
+                            const isCorrect = optionIndex === item.correctOption
+                            const isSelected = optionIndex === item.selectedOption
+                            const isWrong = isSelected && !isCorrect
+                            return (
+                              <div
+                                key={`${item.id}-${optionIndex}`}
+                                className={`flex min-h-10 items-center gap-3 px-8 text-sm ${
+                                  isWrong
+                                    ? 'bg-th-rose/15 text-th-rose-darker'
+                                    : isSelected && isCorrect
+                                    ? 'bg-th-blue/15 text-th-blue-darker'
+                                    : 'text-th-grey'
+                                }`}
+                              >
+                                <OptionSelectionDot isSelected={isSelected} isWrong={isWrong} />
+                                <span className="flex-1">{option}</span>
+                                {isWrong && <i className="fi fi-rr-cross-small text-lg" aria-label="Jawaban salah" />}
+                                {isCorrect && <i className="fi fi-rr-check text-th-blue-dark" aria-label="Jawaban benar" />}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ) : item.answer ? (
+                        item.type === 'Isian Singkat' ? (
+                          <p className="m-4 h-14 rounded-xl border border-line bg-primary px-5 py-4 text-sm leading-6 text-th-grey">
+                            {item.answer}
+                          </p>
+                        ) : (
+                          <p className="m-4 min-h-20 rounded-xl border border-line bg-primary px-5 py-4 text-sm leading-relaxed text-th-grey whitespace-pre-wrap">
+                            {item.answer}
+                          </p>
+                        )
+                      ) : (
+                        <p className="m-4 h-14 rounded-xl border border-line bg-primary px-5 py-4 text-sm leading-6 text-th-offgrey">
+                          Santri tidak menjawab soal ini.
+                        </p>
+                      )}
+                    </CardUni>
+                  )
+                })}
+              </section>
+            )}
+          </div>
+        )}
+  
+        {isSuperAdmin && tab === 'setelan' && (
+          <>
+            <section className="grid gap-5 md:grid-cols-2">
+              <label className="flex flex-col gap-2 text-sm text-th-grey">
+                Mata Pelajaran
+                <select
+                  value={settings.subject_id}
+                  onChange={(event) => setSettings({ ...settings, subject_id: event.target.value })}
+                  className={inputClassName}
+                >
+                  {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-2 text-sm text-th-grey">
+                Status Ujian
+                <select
+                  value={settings.status}
+                  onChange={(event) => setSettings({ ...settings, status: event.target.value })}
+                  className={inputClassName}
+                >
+                  <option value="draft">Draft (Belum Tampil ke Santri)</option>
+                  <option value="aktif">Aktif (Bisa Dikerjakan Santri)</option>
+                  <option value="selesai">Selesai (Ditutup)</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-2 text-sm text-th-grey">
+                Kelas
+                <select
+                  value={settings.class_id}
+                  onChange={(event) => setSettings({ ...settings, class_id: event.target.value })}
+                  className={inputClassName}
+                >
+                  {classes.map((c) => <option key={c.id} value={c.id}>Kelas {c.name}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-2 text-sm text-th-grey">
+                Tipe Ujian
+                <select
+                  value={settings.tipe}
+                  onChange={(event) => setSettings({ ...settings, tipe: event.target.value })}
+                  className={inputClassName}
+                >
+                  <option value="STS">STS</option>
+                  <option value="SAS">SAS</option>
+                  <option value="UH">UH</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-2 text-sm text-th-grey">
+                Tanggal
+                <input
+                  type="date"
+                  value={settings.date}
+                  onChange={(event) => setSettings({ ...settings, date: event.target.value })}
+                  className={inputClassName}
+                />
+              </label>
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm text-th-grey">Sesi Jam</legend>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="time"
+                    aria-label="Jam mulai"
+                    value={settings.startTime}
+                    onChange={(event) => setSettings({ ...settings, startTime: event.target.value })}
+                    className={inputClassName}
+                  />
+                  <span className="h-px w-3 shrink-0 bg-th-offgrey" />
+                  <input
+                    type="time"
+                    aria-label="Jam selesai"
+                    value={settings.endTime}
+                    onChange={(event) => setSettings({ ...settings, endTime: event.target.value })}
+                    className={inputClassName}
+                  />
+                </div>
+              </fieldset>
+            </section>
+  
+            {settingsMessage && <p role="status" className="text-sm text-th-blue-dark">{settingsMessage}</p>}
+  
+            <footer className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex gap-2">
+                <ButtonUni
+                  type="button"
+                  onClick={() => transitionNavigate('/admin/daftar-ujian')}
+                  className="border border-line bg-transparent text-th-grey"
+                >
+                  Batal
+                </ButtonUni>
+                <ButtonUni type="button" onClick={saveSettings}>Simpan</ButtonUni>
+              </div>
+              <ButtonUni
+                type="button"
+                onClick={deleteExam}
+                className="gap-2 bg-th-rose text-th-rose-darker"
+              >
+                Delete Ujian <i className="fi fi-rr-trash" aria-hidden="true" />
+              </ButtonUni>
+            </footer>
+          </>
+        )}
+  
+      </>
+    )
+  }
+  
+  export default EditSoal

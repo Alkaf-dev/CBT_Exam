@@ -1,0 +1,329 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../_bootstrap.php';
+
+$user = requireAuth();
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$isSuperAdmin = $user['role'] === 'super_admin';
+
+if ($method === 'GET') {
+    $role = (string) ($_GET['role'] ?? '');
+    $params = [];
+
+    if ($role === 'santri') {
+        $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar,
+                       s.id AS student_id, s.nis, s.nisn, s.class_id, s.gender, c.name AS kelas, c.tingkat
+                FROM users u
+                LEFT JOIN students s ON s.user_id = u.id
+                LEFT JOIN classes c ON c.id = s.class_id
+                WHERE u.role = ? AND u.deleted_at IS NULL
+                ORDER BY u.nama_lengkap';
+        $params = ['santri'];
+    } elseif ($role === 'guru') {
+        $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar,
+                       t.id AS teacher_id, t.nip, t.phone
+                FROM users u
+                LEFT JOIN teachers t ON t.user_id = u.id
+                WHERE u.role = ? AND u.deleted_at IS NULL
+                ORDER BY u.nama_lengkap';
+        $params = ['guru'];
+    } else {
+        $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar
+                FROM users u WHERE u.deleted_at IS NULL ORDER BY u.nama_lengkap';
+    }
+
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll();
+
+    $inProgress = [];
+    $ipRows = db()->query("SELECT DISTINCT student_id FROM exam_sessions WHERE status = 'in_progress'")->fetchAll();
+    foreach ($ipRows as $r) {
+        $inProgress[(int) $r['student_id']] = true;
+    }
+
+    $teacherSubjects = [];
+    if ($role === 'guru') {
+        $ts = db()->query('SELECT teacher_id, subject_id FROM teacher_subjects')->fetchAll();
+        foreach ($ts as $r) {
+            $teacherSubjects[(int) $r['teacher_id']][] = (int) $r['subject_id'];
+        }
+    }
+
+    $out = [];
+    foreach ($rows as $r) {
+        $status = $r['status'];
+        if ($role === 'santri' && isset($r['student_id']) && isset($inProgress[(int) $r['student_id']]) && $status === 'active') {
+            $status = 'in_progress';
+        }
+        $item = [
+            'id' => (int) $r['id'],
+            'username' => $r['username'],
+            'email' => $r['email'],
+            'role' => $r['role'],
+            'status' => $status,
+            'nama_lengkap' => $r['nama_lengkap'],
+            'nama_panggilan' => $r['nama_panggilan'],
+            'avatar' => $r['avatar'],
+            'nis' => $r['nis'] ?? null,
+            'nisn' => $r['nisn'] ?? null,
+            'nip' => $r['nip'] ?? null,
+            'kelas' => $r['kelas'] ?? null,
+            'tingkat' => $r['tingkat'] ?? null,
+            'class_id' => isset($r['class_id']) && $r['class_id'] !== null ? (int) $r['class_id'] : null,
+            'student_id' => isset($r['student_id']) && $r['student_id'] !== null ? (int) $r['student_id'] : null,
+            'teacher_id' => isset($r['teacher_id']) && $r['teacher_id'] !== null ? (int) $r['teacher_id'] : null,
+        ];
+        if ($role === 'guru') {
+            $item['subject_ids'] = $teacherSubjects[(int) ($r['teacher_id'] ?? 0)] ?? [];
+        }
+        $out[] = $item;
+    }
+
+    ok($out, 'OK');
+}
+
+if ($method === 'POST') {
+    if (!$isSuperAdmin && $user['role'] !== 'guru') {
+        fail('Forbidden', 403);
+    }
+
+    $role = (string) input('role', 'santri');
+    if (!in_array($role, ['santri', 'guru', 'super_admin'], true)) {
+        fail('Role tidak valid.');
+    }
+    if (!$isSuperAdmin && $role !== 'santri') {
+        fail('Hanya Super Admin yang dapat membuat user guru atau super admin.', 403);
+    }
+
+    $namaLengkap = trim((string) input('nama_lengkap', ''));
+    $email = trim((string) input('email', '')) ?: null;
+    if ($namaLengkap === '') {
+        fail('nama_lengkap wajib diisi.');
+    }
+
+    $nis = trim((string) input('nis', ''));
+    $nip = trim((string) input('nip', ''));
+    $username = trim((string) input('username', ''));
+    if ($username === '') {
+        if ($role === 'guru') {
+            $username = $nip !== '' ? $nip : ($email ?: 'guru' . time());
+        } else {
+            $username = $email ? explode('@', $email)[0] : ($nis !== '' ? $nis : 'santri' . time());
+        }
+    }
+
+    $chk = db()->prepare('SELECT id FROM users WHERE username = ? LIMIT 1');
+    $chk->execute([$username]);
+    if ($chk->fetch()) {
+        fail('Username sudah digunakan.', 409);
+    }
+
+    $password = (string) input('password', '');
+    if ($password === '') {
+        $password = $role === 'guru' ? 'GuruCBT2026!' : ($nis !== '' ? $nis : $username);
+    }
+
+    $namaPanggilan = trim((string) input('nama_panggilan', '')) ?: null;
+
+    db()->beginTransaction();
+    try {
+        $ins = db()->prepare('INSERT INTO users (username, email, password_hash, role, nama_lengkap, nama_panggilan, status)
+                              VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $ins->execute([
+            $username,
+            $email,
+            password_hash($password, PASSWORD_BCRYPT),
+            $role,
+            $namaLengkap,
+            $namaPanggilan,
+            'active',
+        ]);
+        $userId = (int) db()->lastInsertId();
+
+        if ($role === 'santri') {
+            $classId = input('class_id');
+            $classId = ($classId === '' || $classId === null) ? null : (int) $classId;
+            $st = db()->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, ?, ?, ?)');
+            $st->execute([
+                $userId,
+                $classId,
+                $nis !== '' ? $nis : $username,
+                trim((string) input('nisn', '')) ?: null,
+            ]);
+        } elseif ($role === 'guru') {
+            $teacherId = null;
+            $t = db()->prepare('INSERT INTO teachers (user_id, nip) VALUES (?, ?)');
+            $t->execute([$userId, $nip !== '' ? $nip : null]);
+            $teacherId = (int) db()->lastInsertId();
+
+            $subjectIds = input('subject_ids', []);
+            if (is_array($subjectIds)) {
+                $sq = db()->prepare('INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)');
+                foreach ($subjectIds as $sid) {
+                    $sq->execute([$teacherId, (int) $sid]);
+                }
+            }
+        }
+
+        db()->commit();
+        ok(['id' => $userId], 'User berhasil dibuat.');
+    } catch (Throwable $e) {
+        db()->rollBack();
+        fail('Gagal membuat user: ' . $e->getMessage(), 500);
+    }
+}
+
+if ($method === 'PUT' || $method === 'PATCH') {
+    if (!$isSuperAdmin && $user['role'] !== 'guru') {
+        fail('Forbidden', 403);
+    }
+
+    $id = (int) input('id', 0);
+    if ($id <= 0) {
+        fail('id wajib diisi.');
+    }
+
+    $action = (string) input('action', '');
+
+    if ($action === 'update_subjects') {
+        $stmt = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $teacherId = $stmt->fetchColumn();
+        if ($teacherId === false) {
+            $stmt = db()->prepare('SELECT id FROM teachers WHERE id = ? LIMIT 1');
+            $stmt->execute([$id]);
+            $teacherId = $stmt->fetchColumn();
+        }
+        if ($teacherId === false) {
+            fail('Guru tidak ditemukan.', 404);
+        }
+
+        db()->prepare('DELETE FROM teacher_subjects WHERE teacher_id = ?')->execute([(int) $teacherId]);
+        $subjectIds = input('subject_ids', []);
+        if (is_array($subjectIds)) {
+            $sq = db()->prepare('INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)');
+            foreach ($subjectIds as $sid) {
+                $sq->execute([(int) $teacherId, (int) $sid]);
+            }
+        }
+        ok(null, 'Mata pelajaran guru diperbarui.');
+    }
+
+    if ($action === 'unsuspend_student') {
+        if (!$isSuperAdmin) {
+            fail('Forbidden', 403);
+        }
+        db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ? AND role = 'santri'")->execute([$id]);
+        ok(null, 'Santri diaktifkan kembali.');
+    }
+
+    $fields = [];
+    $values = [];
+    foreach (['nama_lengkap', 'nama_panggilan', 'email'] as $f) {
+        $v = input($f);
+        if ($v !== null) {
+            $fields[] = "$f = ?";
+            $values[] = $v;
+        }
+    }
+    $pw = input('password');
+    if (is_string($pw) && $pw !== '') {
+        $fields[] = 'password_hash = ?';
+        $values[] = password_hash($pw, PASSWORD_BCRYPT);
+    }
+    if (in_array((string) input('status', ''), ['active', 'suspended'], true)) {
+        $fields[] = 'status = ?';
+        $values[] = (string) input('status');
+    }
+
+    $newRole = input('role');
+    if ($newRole !== null) {
+        $newRole = (string) $newRole;
+        if (!in_array($newRole, ['super_admin', 'guru', 'santri'], true)) {
+            fail('Role tidak valid.');
+        }
+        if (!$isSuperAdmin) {
+            fail('Hanya Super Admin yang dapat mengubah role.', 403);
+        }
+
+        $rs = db()->prepare('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $rs->execute([$id]);
+        $oldRole = $rs->fetchColumn();
+        if ($oldRole === false) {
+            fail('User tidak ditemukan.', 404);
+        }
+
+        if ($newRole !== $oldRole) {
+            if ($id === (int) $user['id']) {
+                fail('Tidak dapat mengubah role akun sendiri.', 400);
+            }
+
+            $fields[] = 'role = ?';
+            $values[] = $newRole;
+
+            if ($oldRole === 'santri' && $newRole !== 'santri') {
+                db()->prepare('DELETE FROM students WHERE user_id = ?')->execute([$id]);
+            }
+            if ($oldRole === 'guru' && $newRole !== 'guru') {
+                $ts = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
+                $ts->execute([$id]);
+                $teacherId = $ts->fetchColumn();
+                if ($teacherId !== false) {
+                    db()->prepare('DELETE FROM teacher_subjects WHERE teacher_id = ?')->execute([(int) $teacherId]);
+                    db()->prepare('DELETE FROM teachers WHERE id = ?')->execute([(int) $teacherId]);
+                }
+            }
+
+            if ($newRole === 'santri') {
+                $chk = db()->prepare('SELECT id FROM students WHERE user_id = ? LIMIT 1');
+                $chk->execute([$id]);
+                if (!$chk->fetch()) {
+                    $un = db()->prepare('SELECT username FROM users WHERE id = ? LIMIT 1');
+                    $un->execute([$id]);
+                    $username = (string) $un->fetchColumn();
+                    db()->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, NULL, ?, NULL)')
+                        ->execute([$id, $username !== '' ? $username : 'santri' . $id]);
+                }
+            } elseif ($newRole === 'guru') {
+                $chk = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
+                $chk->execute([$id]);
+                if (!$chk->fetch()) {
+                    db()->prepare('INSERT INTO teachers (user_id) VALUES (?)')->execute([$id]);
+                }
+            }
+        }
+    }
+
+    if (!empty($fields)) {
+        $values[] = $id;
+        db()->prepare('UPDATE users SET ' . implode(', ', $fields) . ', updated_at = NOW() WHERE id = ?')->execute($values);
+    }
+
+    if (input('class_id') !== null) {
+        $cid = input('class_id');
+        db()->prepare('UPDATE students SET class_id = ? WHERE user_id = ?')
+            ->execute([($cid === '' || $cid === null) ? null : (int) $cid, $id]);
+    }
+
+    ok(null, 'User diperbarui.');
+}
+
+if ($method === 'DELETE') {
+    if (!$isSuperAdmin) {
+        fail('Forbidden', 403);
+    }
+    $id = (int) ($_GET['id'] ?? input('id', 0));
+    if ($id <= 0) {
+        fail('id wajib diisi.');
+    }
+    if ($id === (int) $user['id']) {
+        fail('Tidak dapat menghapus akun sendiri.', 400);
+    }
+    db()->prepare('UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?')->execute([$id]);
+    ok(null, 'User dihapus.');
+}
+
+fail('Method not allowed', 405);

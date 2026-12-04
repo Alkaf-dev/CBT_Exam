@@ -1,0 +1,155 @@
+<?php
+
+declare(strict_types=1);
+
+function gradeQuestion(PDO $pdo, int $questionId, array $selectedOptionIds, ?string $answerText): array
+{
+    $stmt = $pdo->prepare('SELECT * FROM questions WHERE id = ? LIMIT 1');
+    $stmt->execute([$questionId]);
+    $q = $stmt->fetch();
+    if (!$q) {
+        return ['is_correct' => null, 'poin_diperoleh' => 0.0, 'answered' => false];
+    }
+
+    $poin = (float) $q['poin'];
+    $tipe = $q['tipe'];
+
+    if ($tipe === 'pg' || $tipe === 'pg-kompleks') {
+        $opts = $pdo->prepare('SELECT id, is_correct FROM question_options WHERE question_id = ?');
+        $opts->execute([$questionId]);
+        $correct = array_map(fn($o) => (int) $o['id'], array_filter($opts->fetchAll(), fn($o) => (int) $o['is_correct'] === 1));
+
+        $selected = array_map('intval', $selectedOptionIds);
+        $answered = !empty($selected);
+        sort($selected);
+        sort($correct);
+
+        $isCorrect = $answered && $selected === $correct;
+        return [
+            'is_correct' => $isCorrect ? 1 : 0,
+            'poin_diperoleh' => $isCorrect ? $poin : 0.0,
+            'answered' => $answered,
+        ];
+    }
+
+    if ($tipe === 'isian') {
+        $answered = $answerText !== null && trim($answerText) !== '';
+        $kunci = $q['kunci_text'];
+        if ($kunci === null || trim((string) $kunci) === '') {
+            return ['is_correct' => null, 'poin_diperoleh' => 0.0, 'answered' => $answered];
+        }
+        $norm = fn(string $s) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', $s) ?? $s));
+        $isCorrect = $answered && $norm((string) $answerText) === $norm((string) $kunci);
+        return [
+            'is_correct' => $isCorrect ? 1 : 0,
+            'poin_diperoleh' => $isCorrect ? $poin : 0.0,
+            'answered' => $answered,
+        ];
+    }
+
+    $answered = $answerText !== null && trim($answerText) !== '';
+    return ['is_correct' => null, 'poin_diperoleh' => 0.0, 'answered' => $answered];
+}
+
+function gradeSession(PDO $pdo, int $sessionId): array
+{
+    $sess = $pdo->prepare('SELECT * FROM exam_sessions WHERE id = ? LIMIT 1');
+    $sess->execute([$sessionId]);
+    $session = $sess->fetch();
+    if (!$session) {
+        return [];
+    }
+
+    $examId = (int) $session['exam_id'];
+    $studentId = (int) $session['student_id'];
+
+    $exam = $pdo->prepare('SELECT * FROM exams WHERE id = ? LIMIT 1');
+    $exam->execute([$examId]);
+    $examRow = $exam->fetch() ?: [];
+
+    $questions = $pdo->prepare('SELECT id, poin FROM questions WHERE exam_id = ? ORDER BY urutan, id');
+    $questions->execute([$examId]);
+    $questionList = $questions->fetchAll();
+
+    $answers = $pdo->prepare('SELECT * FROM exam_answers WHERE session_id = ?');
+    $answers->execute([$sessionId]);
+    $answerRows = $answers->fetchAll();
+    $byQuestion = [];
+    foreach ($answerRows as $a) {
+        $byQuestion[(int) $a['question_id']] = $a;
+    }
+
+    $totalPoin = 0.0;
+    $maxPoin = 0.0;
+    $jumlahBenar = 0;
+    $jumlahSalah = 0;
+    $jumlahKosong = 0;
+
+    $updAns = $pdo->prepare('UPDATE exam_answers SET poin_diperoleh = ?, is_correct = ? WHERE id = ?');
+    $upsertAns = $pdo->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct)
+                                VALUES (?, ?, NULL, NULL, ?, ?)');
+
+    foreach ($questionList as $q) {
+        $qid = (int) $q['id'];
+        $poin = (float) $q['poin'];
+        $maxPoin += $poin;
+
+        $ans = $byQuestion[$qid] ?? null;
+        if ($ans === null) {
+            $jumlahKosong++;
+            $upsertAns->execute([$sessionId, $qid, 0.0, 0]);
+            continue;
+        }
+
+        $selected = [];
+        if ($ans['selected_option_ids'] !== null) {
+            $decoded = json_decode((string) $ans['selected_option_ids'], true);
+            if (is_array($decoded)) {
+                $selected = array_map('intval', $decoded);
+            }
+        }
+
+        $g = gradeQuestion($pdo, $qid, $selected, $ans['answer_text']);
+        if (!$g['answered']) {
+            $jumlahKosong++;
+        } elseif ($g['is_correct'] === 1) {
+            $jumlahBenar++;
+        } elseif ($g['is_correct'] === 0) {
+            $jumlahSalah++;
+        }
+
+        $totalPoin += $g['poin_diperoleh'];
+        $updAns->execute([$g['poin_diperoleh'], $g['is_correct'], (int) $ans['id']]);
+    }
+
+    $kkm = (float) ($examRow['kkm'] ?? 75);
+    $nilai = $maxPoin > 0 ? round($totalPoin / $maxPoin * 100, 2) : 0.0;
+    $status = $nilai >= $kkm ? 'lulus' : 'remedial';
+
+    $pdo->prepare("UPDATE exam_sessions SET status = 'submitted', submitted_at = COALESCE(submitted_at, NOW()) WHERE id = ? AND status = 'in_progress'")
+        ->execute([$sessionId]);
+
+    $existing = $pdo->prepare('SELECT id FROM exam_results WHERE session_id = ? LIMIT 1');
+    $existing->execute([$sessionId]);
+    $resultId = $existing->fetchColumn();
+
+    if ($resultId !== false) {
+        $pdo->prepare('UPDATE exam_results SET total_poin = ?, max_poin = ?, nilai = ?, kkm = ?, jumlah_benar = ?, jumlah_salah = ?, jumlah_kosong = ?, status = ?, updated_at = NOW() WHERE id = ?')
+            ->execute([$totalPoin, $maxPoin, $nilai, $kkm, $jumlahBenar, $jumlahSalah, $jumlahKosong, $status, (int) $resultId]);
+    } else {
+        $pdo->prepare('INSERT INTO exam_results (session_id, exam_id, student_id, total_poin, max_poin, nilai, kkm, jumlah_benar, jumlah_salah, jumlah_kosong, status, published_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())')
+            ->execute([$sessionId, $examId, $studentId, $totalPoin, $maxPoin, $nilai, $kkm, $jumlahBenar, $jumlahSalah, $jumlahKosong, $status]);
+    }
+
+    return [
+        'total_poin' => $totalPoin,
+        'max_poin' => $maxPoin,
+        'nilai' => $nilai,
+        'kkm' => $kkm,
+        'jumlah_benar' => $jumlahBenar,
+        'jumlah_salah' => $jumlahSalah,
+        'jumlah_kosong' => $jumlahKosong,
+        'status' => $status,
+    ];
+}
