@@ -54,9 +54,11 @@ export function ThemeLayout({ navLinks = studentNavigationLinks }) {
     ? (userData?.nama?.lengkap || userData?.nama?.panggilan)
     : (userData?.nama || 'Muhammad Akram Almairasasd')
 
-  const kelasUser = userData?.kelas
-    ? (userData.kelas.toString().startsWith('Kelas') ? userData.kelas : `Kelas ${userData.kelas}`)
-    : 'Kelas XII'
+  const roleLabel = { super_admin: 'Super Admin', guru: 'Guru' }[userData?.role]
+  const kelasUser = roleLabel
+    || (userData?.kelas
+      ? (userData.kelas.toString().startsWith('Kelas') ? userData.kelas : `Kelas ${userData.kelas}`)
+      : 'Santri')
 
   const avatarUser = userData?.avatar || 'https://placehold.co/32x32'
   const [openSidebar, setOpenSidebar] = useState(true)

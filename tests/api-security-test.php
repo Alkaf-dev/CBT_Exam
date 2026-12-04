@@ -200,6 +200,29 @@ try {
     [$st] = http('DELETE', "$base/academic/master.php", ['type' => 'class', 'id' => $classA], $a);
     check('Kelas yang masih ada santrinya tidak bisa dihapus', $st === 409, "status $st");
 
+    echo PHP_EOL . "User & role" . PHP_EOL;
+    [$st, $res] = http('GET', "$base/users/manage.php", null, $a);
+    $row = current(array_filter($res['data'] ?? [], fn($r) => (int) $r['id'] === $santriUser)) ?: [];
+    check('Daftar user memuat kelas & status online', $st === 200 && ($row['kelas'] ?? null) === "$tag-A" && array_key_exists('is_online', $row), "status $st");
+    [$st] = http('POST', "$base/users/manage.php", ['role' => 'santri', 'nama_lengkap' => 'Duplikat', 'email' => "{$tag}_santri@test.local", 'username' => "{$tag}_dup"], $a);
+    check('Email ganda ditolak', $st === 409, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $santriUser, 'nis' => "{$tag}_nis2", 'class_id' => $classB], $g);
+    $stu = $pdo->query("SELECT nis, class_id FROM students WHERE user_id = $santriUser")->fetch();
+    check('Guru bisa ubah NIS & kelas santri', $st === 200 && $stu['nis'] === "{$tag}_nis2" && (int) $stu['class_id'] === $classB, "status $st");
+    $pdo->prepare('UPDATE students SET class_id = ? WHERE user_id = ?')->execute([$classA, $santriUser]);
+    [$st] = http('PUT', "$base/users/manage.php", ['action' => 'bulk_status', 'status' => 'suspended', 'ids' => [$santriUser]], $g);
+    check('Guru tidak bisa aksi massal', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['action' => 'bulk_status', 'status' => 'suspended', 'ids' => [$santriUser, $guruUser, $adminUser]], $a);
+    $statuses = $pdo->query("SELECT id, status FROM users WHERE id IN ($santriUser, $guruUser, $adminUser)")->fetchAll(PDO::FETCH_KEY_PAIR);
+    check('Super admin bisa suspend massal (kecuali dirinya)', $st === 200 && $statuses[$santriUser] === 'suspended' && $statuses[$guruUser] === 'suspended' && $statuses[$adminUser] === 'active', "status $st");
+    $pdo->exec("UPDATE users SET status = 'active' WHERE id IN ($santriUser, $guruUser)");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $adminUser, 'status' => 'suspended'], $a);
+    check('Tidak bisa suspend akun sendiri', $st === 400, "status $st");
+    $tmpUser = $mkUser('hapus', 'santri');
+    [$st] = http('DELETE', "$base/users/manage.php", ['ids' => [$tmpUser]], $a);
+    $deleted = $pdo->query("SELECT deleted_at FROM users WHERE id = $tmpUser")->fetchColumn();
+    check('Super admin bisa hapus massal', $st === 200 && $deleted !== null, "status $st");
+
     echo PHP_EOL . "Lainnya" . PHP_EOL;
     [$st] = http('POST', "$base/auth/offline.php", null, $s);
     check('Endpoint offline tersedia', $st === 200, "status $st");

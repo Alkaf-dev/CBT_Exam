@@ -33,8 +33,16 @@ if ($method === 'GET') {
                 ORDER BY u.nama_lengkap';
         $params = ['guru'];
     } else {
-        $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar
-                FROM users u WHERE u.deleted_at IS NULL ORDER BY u.nama_lengkap';
+        $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar,
+                       u.last_login_at, u.last_active_at, u.created_at,
+                       s.id AS student_id, s.nis, s.nisn, s.class_id, c.name AS kelas, c.tingkat,
+                       t.id AS teacher_id, t.nip
+                FROM users u
+                LEFT JOIN students s ON s.user_id = u.id
+                LEFT JOIN classes c ON c.id = s.class_id
+                LEFT JOIN teachers t ON t.user_id = u.id
+                WHERE u.deleted_at IS NULL
+                ORDER BY u.nama_lengkap';
     }
 
     $stmt = db()->prepare($sql);
@@ -48,7 +56,7 @@ if ($method === 'GET') {
     }
 
     $teacherSubjects = [];
-    if ($role === 'guru') {
+    if ($role === 'guru' || $role === '') {
         $ts = db()->query('SELECT teacher_id, subject_id FROM teacher_subjects')->fetchAll();
         foreach ($ts as $r) {
             $teacherSubjects[(int) $r['teacher_id']][] = (int) $r['subject_id'];
@@ -79,8 +87,14 @@ if ($method === 'GET') {
             'student_id' => isset($r['student_id']) && $r['student_id'] !== null ? (int) $r['student_id'] : null,
             'teacher_id' => isset($r['teacher_id']) && $r['teacher_id'] !== null ? (int) $r['teacher_id'] : null,
         ];
-        if ($role === 'guru') {
+        if ($role === 'guru' || ($role === '' && $r['role'] === 'guru')) {
             $item['subject_ids'] = $teacherSubjects[(int) ($r['teacher_id'] ?? 0)] ?? [];
+        }
+        if ($role === '') {
+            $lastActive = $r['last_active_at'] ? strtotime((string) $r['last_active_at']) : false;
+            $item['last_login_at'] = $r['last_login_at'];
+            $item['created_at'] = $r['created_at'];
+            $item['is_online'] = $lastActive !== false && (time() - $lastActive) <= 90;
         }
         $out[] = $item;
     }
@@ -122,6 +136,13 @@ if ($method === 'POST') {
     $chk->execute([$username]);
     if ($chk->fetch()) {
         fail('Username sudah digunakan.', 409);
+    }
+    if ($email !== null) {
+        $chkEmail = db()->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+        $chkEmail->execute([$email]);
+        if ($chkEmail->fetch()) {
+            fail('Email sudah digunakan.', 409);
+        }
     }
 
     $password = (string) input('password', '');
@@ -184,6 +205,21 @@ if ($method === 'PUT' || $method === 'PATCH') {
         fail('Forbidden', 403);
     }
 
+    if ((string) input('action', '') === 'bulk_status') {
+        if (!$isSuperAdmin) {
+            fail('Hanya Super Admin yang dapat mengubah banyak user sekaligus.', 403);
+        }
+        $status = (string) input('status', '');
+        $ids = array_values(array_filter(array_map('intval', (array) input('ids', [])), fn($v) => $v > 0 && $v !== (int) $user['id']));
+        if (!in_array($status, ['active', 'suspended'], true) || empty($ids)) {
+            fail('Status dan daftar user wajib diisi.');
+        }
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        db()->prepare("UPDATE users SET status = ?, updated_at = NOW() WHERE id IN ($ph) AND deleted_at IS NULL")
+            ->execute(array_merge([$status], $ids));
+        ok(['count' => count($ids)], count($ids) . ' user diperbarui.');
+    }
+
     $id = (int) input('id', 0);
     if ($id <= 0) {
         fail('id wajib diisi.');
@@ -242,8 +278,19 @@ if ($method === 'PUT' || $method === 'PATCH') {
     foreach (['nama_lengkap', 'nama_panggilan', 'email'] as $f) {
         $v = input($f);
         if ($v !== null) {
+            $v = trim((string) $v);
+            if ($f === 'nama_lengkap' && $v === '') {
+                fail('nama_lengkap wajib diisi.');
+            }
+            if ($f === 'email' && $v !== '') {
+                $dup = db()->prepare('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1');
+                $dup->execute([$v, $id]);
+                if ($dup->fetch()) {
+                    fail('Email sudah digunakan user lain.', 409);
+                }
+            }
             $fields[] = "$f = ?";
-            $values[] = $v;
+            $values[] = ($v === '' && $f !== 'nama_lengkap') ? null : $v;
         }
     }
     $pw = input('password');
@@ -252,6 +299,9 @@ if ($method === 'PUT' || $method === 'PATCH') {
         $values[] = password_hash($pw, PASSWORD_BCRYPT);
     }
     if (in_array((string) input('status', ''), ['active', 'suspended'], true)) {
+        if ($id === (int) $user['id'] && (string) input('status') === 'suspended') {
+            fail('Tidak dapat menyuspend akun sendiri.', 400);
+        }
         $fields[] = 'status = ?';
         $values[] = (string) input('status');
     }
@@ -324,6 +374,31 @@ if ($method === 'PUT' || $method === 'PATCH') {
         db()->prepare('UPDATE students SET class_id = ? WHERE user_id = ?')
             ->execute([($cid === '' || $cid === null) ? null : (int) $cid, $id]);
     }
+    $nis = input('nis');
+    if (is_string($nis) && trim($nis) !== '') {
+        db()->prepare('UPDATE students SET nis = ? WHERE user_id = ?')->execute([trim($nis), $id]);
+    }
+    if (input('nisn') !== null) {
+        $nisn = trim((string) input('nisn'));
+        db()->prepare('UPDATE students SET nisn = ? WHERE user_id = ?')->execute([$nisn !== '' ? $nisn : null, $id]);
+    }
+    if ($isSuperAdmin && input('nip') !== null) {
+        $nipVal = trim((string) input('nip'));
+        db()->prepare('UPDATE teachers SET nip = ? WHERE user_id = ?')->execute([$nipVal !== '' ? $nipVal : null, $id]);
+    }
+    $subjectIds = input('subject_ids');
+    if ($isSuperAdmin && is_array($subjectIds)) {
+        $ts = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
+        $ts->execute([$id]);
+        $teacherId = $ts->fetchColumn();
+        if ($teacherId !== false) {
+            db()->prepare('DELETE FROM teacher_subjects WHERE teacher_id = ?')->execute([(int) $teacherId]);
+            $sq = db()->prepare('INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)');
+            foreach (array_unique(array_map('intval', $subjectIds)) as $sid) {
+                $sq->execute([(int) $teacherId, $sid]);
+            }
+        }
+    }
 
     ok(null, 'User diperbarui.');
 }
@@ -332,6 +407,17 @@ if ($method === 'DELETE') {
     if (!$isSuperAdmin) {
         fail('Forbidden', 403);
     }
+    $bulkIds = input('ids');
+    if (is_array($bulkIds)) {
+        $ids = array_values(array_filter(array_map('intval', $bulkIds), fn($v) => $v > 0 && $v !== (int) $user['id']));
+        if (empty($ids)) {
+            fail('Daftar user wajib diisi.');
+        }
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        db()->prepare("UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id IN ($ph)")->execute($ids);
+        ok(['count' => count($ids)], count($ids) . ' user dihapus.');
+    }
+
     $id = (int) ($_GET['id'] ?? input('id', 0));
     if ($id <= 0) {
         fail('id wajib diisi.');
