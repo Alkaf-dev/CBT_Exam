@@ -12,8 +12,18 @@ export function triggerWhiteScreenLockout() {
     }
   } catch { /* ignore */ }
 
-  document['\x64\x6f\x63\x75\x6d\x65\x6e\x74\x45\x6c\x65\x6d\x65\x6e\x74']['\x69\x6e\x6e\x65\x72\x48\x54\x4d\x4c'] =
-    '\x3c\x68\x65\x61\x64\x3e\x3c\x74\x69\x74\x6c\x65\x3e\x3c\x2f\x74\x69\x74\x6c\x65\x3e\x3c\x73\x74\x79\x6c\x65\x3e\x2a\x7b\x6d\x61\x72\x67\x69\x6e\x3a\x30\x3b\x70\x61\x64\x64\x69\x6e\x67\x3a\x30\x3b\x62\x61\x63\x6b\x67\x72\x6f\x75\x6e\x64\x3a\x23\x66\x66\x66\x21\x69\x6d\x70\x6f\x72\x74\x61\x6e\x74\x3b\x6f\x76\x65\x72\x66\x6c\x6f\x77\x3a\x68\x69\x64\x64\x65\x6e\x21\x69\x6d\x70\x6f\x72\x74\x61\x6e\x74\x3b\x75\x73\x65\x72\x2d\x73\x65\x6c\x65\x63\x74\x3a\x6e\x6f\x6e\x65\x21\x69\x6d\x70\x6f\x72\x74\x61\x6e\x74\x3b\x7d\x3c\x2f\x73\x74\x79\x6c\x65\x3e\x3c\x2f\x68\x65\x61\x64\x3e\x3c\x62\x6f\x64\x79\x3e\x3c\x2f\x62\x6f\x64\x79\x3e'
+  // Tampilkan pesan yang jelas (bukan layar putih kosong)
+  document.documentElement.innerHTML =
+    '<head><title>Ujian diblokir</title><style>*{margin:0;padding:0;box-sizing:border-box}' +
+    'body{font-family:system-ui,sans-serif;background:#fff;color:#222;display:flex;align-items:center;' +
+    'justify-content:center;min-height:100vh;padding:24px;user-select:none}' +
+    '.box{max-width:480px;text-align:center;line-height:1.6}h1{font-size:20px;margin-bottom:12px}' +
+    'p{font-size:14px;color:#555;margin-bottom:8px}</style></head>' +
+    '<body><div class="box"><h1>Halaman diblokir oleh sistem keamanan ujian</h1>' +
+    '<p>Terdeteksi ekstensi browser atau program yang mengubah halaman ini ' +
+    '(misalnya Grammarly, Google Translate, pengelola password, atau pemblokir iklan).</p>' +
+    '<p>Matikan ekstensi tersebut atau buka aplikasi lewat jendela Incognito, lalu muat ulang halaman.</p>' +
+    '</div></body>'
 
   const _0x1a3 = window['\x73\x65\x74\x54\x69\x6d\x65\x6f\x75\x74'](() => {}, 0)
   for (let _0x1a4 = 0; _0x1a4 <= _0x1a3; _0x1a4++) {
@@ -407,32 +417,4 @@ export function setSessionGuard(_0x3ae, _0x3af = {}) {
     startShortcutBlocker(_0x3af.onViolation || (() => {})),
   ]
   return !0
-}
-
-export function bindDiagnosticCommands(_0x3b1 = {}) {
-  if (import.meta.env.VITE_DEMO_MODE !== '\x74\x72\x75\x65') return () => {}
-
-  const _0x3b2 = {}
-  for (const [_0x3b3, _0x3b4] of Object.entries(_0x3b1)) {
-    _0x3b2[_0x3b3.toLowerCase().replace(/\s+/g, '')] = _0x3b4
-  }
-
-  const _0x3b5 = (_0x3b6) => {
-    if (!_0x3b6.altKey || _0x3b6.ctrlKey || _0x3b6.metaKey) return
-
-    const _0x3b7 = (_0x3b6.code || '').toLowerCase()
-    const _0x3b8 = _0x3b7.startsWith('\x6b\x65\x79')
-      ? _0x3b7.slice(3)
-      : (_0x3b6.key || '').toLowerCase()
-
-    const _0x3b9 = `\x61\x6c\x74\x2b${_0x3b8}`
-    if (_0x3b2[_0x3b9]) {
-      _0x3b6.preventDefault()
-      _0x3b6.stopPropagation()
-      _0x3b2[_0x3b9]()
-    }
-  }
-
-  window['\x61\x64\x64\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6b\x65\x79\x64\x6f\x77\x6e', _0x3b5, { capture: !0 })
-  return () => window['\x72\x65\x6d\x6f\x76\x65\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6b\x65\x79\x64\x6f\x77\x6e', _0x3b5, { capture: !0 })
 }

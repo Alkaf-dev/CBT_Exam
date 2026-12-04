@@ -13,18 +13,24 @@ if ($identifier === '' || $password === '') {
     fail('Email/username dan password wajib diisi.');
 }
 
+loginThrottleCheck($identifier);
+
 $stmt = db()->prepare('SELECT * FROM users WHERE (username = ? OR email = ?) AND deleted_at IS NULL LIMIT 1');
 $stmt->execute([$identifier, $identifier]);
 $user = $stmt->fetch();
 
 if (!$user || !password_verify($password, $user['password_hash'])) {
+    loginThrottleFail($identifier);
     fail('Email atau password salah.', 401);
 }
+
+loginThrottleReset($identifier);
 
 if ($user['status'] === 'suspended') {
     fail('Akun Anda sedang disuspend.', 403, ['suspended' => true]);
 }
 
+session_regenerate_id(true);
 $_SESSION['uid'] = (int) $user['id'];
 
 $upd = db()->prepare('UPDATE users SET last_login_at = NOW(), last_active_at = NOW() WHERE id = ?');

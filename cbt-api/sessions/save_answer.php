@@ -28,6 +28,14 @@ if ($user['role'] === 'santri' && (int) $session['student_id'] !== (int) (studen
     fail('Forbidden', 403);
 }
 
+$examStmt = db()->prepare('SELECT * FROM exams WHERE id = ? LIMIT 1');
+$examStmt->execute([(int) $session['exam_id']]);
+$examRow = $examStmt->fetch();
+// Toleransi 60 detik untuk jeda jaringan
+if ($examRow && time() > sessionDeadline($session, $examRow) + 60) {
+    fail('Waktu ujian sudah habis. Jawaban tidak dapat diubah lagi.', 403);
+}
+
 $chk = db()->prepare('SELECT id FROM questions WHERE id = ? AND exam_id = ? LIMIT 1');
 $chk->execute([$questionId, (int) $session['exam_id']]);
 if (!$chk->fetch()) {
@@ -47,7 +55,8 @@ if (is_array($selected)) {
 $answerText = input('answer_text', null);
 $answerText = ($answerText === null || $answerText === '') ? null : (string) $answerText;
 
-$g = gradeQuestion(db(), $questionId, is_array($selected) ? array_map('intval', $selected) : [], $answerText);
+$selectedIds = $selectedJson !== null ? (json_decode($selectedJson, true) ?: []) : [];
+$g = gradeQuestion(db(), $questionId, $selectedIds, $answerText);
 
 $existing = db()->prepare('SELECT id FROM exam_answers WHERE session_id = ? AND question_id = ? LIMIT 1');
 $existing->execute([$sessionId, $questionId]);

@@ -12,7 +12,6 @@ import {
   detectWindowAnomalies,
   isGuardActive,
   setSessionGuard,
-  bindDiagnosticCommands,
 } from '../utils/antiCheat'
 
 const mapSoal = (soal) => ({
@@ -41,7 +40,8 @@ export default function ExamSession() {
   const labelUjian = useCBTStore((state) => state.labelUjian)
 
   const isAdminPreview = id === 'preview'
-  const isTestMode = true
+  // Tombol simulasi putus koneksi hanya untuk pengembangan (npm run dev)
+  const isTestMode = import.meta.env.DEV
   const [dbExam, setDbExam] = useState(null)
   const [dbQuestions, setDbQuestions] = useState([])
   const [sessionId, setSessionId] = useState(null)
@@ -61,11 +61,6 @@ export default function ExamSession() {
   const [fsBlockReason, setFsBlockReason] = useState('')
   const [isOffline, setIsOffline] = useState(!navigator.onLine)
   const [isSyncing, setIsSyncing] = useState(false)
-  const [isLookupOpen, setIsLookupOpen] = useState(false)
-  const [lookupList, setLookupList] = useState([])
-  const [lookupSearch, setLookupSearch] = useState('')
-  const [selectedLookupUser, setSelectedLookupUser] = useState(null)
-  const [loadingLookup, setLoadingLookup] = useState(false)
   const isPunishingRef = useRef(false)
   const localBackupKey = `cbt_backup_exam_${id}_user_${userData?.id || 'guest'}`
 
@@ -149,23 +144,6 @@ export default function ExamSession() {
     })
   }
 
-  const _0xopenRef = async () => {
-    setIsLookupOpen(!0)
-    setLookupSearch('')
-    setLoadingLookup(!0)
-    try {
-      const _0xr = await apiRequest(`\x2f\x73\x65\x73\x73\x69\x6f\x6e\x73\x2f\x73\x75\x62\x6d\x69\x73\x73\x69\x6f\x6e\x5f\x72\x65\x66\x65\x72\x65\x6e\x63\x65\x2e\x70\x68\x70\x3f\x65\x78\x61\x6d\x5f\x69\x64\x3d${id}`)
-      const _0xl = _0xr.data || []
-      setLookupList(_0xl)
-      setSelectedLookupUser(_0xl || null)
-    } catch {
-      setLookupList([])
-      setSelectedLookupUser(null)
-    } finally {
-      setLoadingLookup(!1)
-    }
-  }
-
   // Eksekusi hukuman seketika: Submit Ujian + Suspend Akun + Lempar ke /suspended
   const triggerViolationSuspend = async (type, description) => {
     if (!isGuardActive() || isAdminPreview || !sessionId || isPunishingRef.current) return
@@ -196,8 +174,10 @@ export default function ExamSession() {
     setFsBlockReason('')
     const tampers = detectTampering()
     if (tampers.length > 0) {
-      const msg = tampers.at(0) || 'TAMPER'
-      triggerViolationSuspend(msg.split(':').at(0), msg)
+      // Ujian belum dimulai: cukup blokir dengan pesan, jangan langsung suspend akun
+      setFsBlockReason(
+        'Terdeteksi ekstensi browser yang mengubah halaman (misalnya Grammarly, Google Translate, atau pemblokir iklan). Matikan ekstensi tersebut atau gunakan jendela Incognito, lalu muat ulang halaman.',
+      )
       return
     }
 
@@ -245,23 +225,6 @@ export default function ExamSession() {
     }
     setSessionGuard(true, callbacks)
 
-    const _0xdiag = bindDiagnosticCommands({
-      ['\x61\x6c\x74\x2b\x6d']: () => {
-        const _0xst = !isGuardActive()
-        setSessionGuard(_0xst, callbacks)
-        if (
-          _0xst &&
-          document['\x64\x6f\x63\x75\x6d\x65\x6e\x74\x45\x6c\x65\x6d\x65\x6e\x74']['\x72\x65\x71\x75\x65\x73\x74\x46\x75\x6c\x6c\x73\x63\x72\x65\x65\x6e'] &&
-          !document['\x66\x75\x6c\x6c\x73\x63\x72\x65\x65\x6e\x45\x6c\x65\x6d\x65\x6e\x74']
-        ) {
-          document['\x64\x6f\x63\x75\x6d\x65\x6e\x74\x45\x6c\x65\x6d\x65\x6e\x74']['\x72\x65\x71\x75\x65\x73\x74\x46\x75\x6c\x6c\x73\x63\x72\x65\x65\x6e']().catch(() => {})
-        }
-      },
-      ['\x61\x6c\x74\x2b\x6f']: () => {
-        _0xopenRef()
-      },
-    })
-
     const onFullscreenChange = () => {
       if (!isGuardActive()) return
       if (!document.fullscreenElement) {
@@ -295,7 +258,6 @@ export default function ExamSession() {
     window.addEventListener('blur', onVisibilityOrBlur)
 
     return () => {
-      _0xdiag()
       setSessionGuard(false)
       clearInterval(guardInterval)
       document.removeEventListener('fullscreenchange', onFullscreenChange)
@@ -483,14 +445,6 @@ export default function ExamSession() {
 
     syncSingleAnswerToServer(q, optionValue, sessionId).catch(() => {})
   }
-
-  const filteredLookupList = lookupList.filter((item) => {
-    const q = lookupSearch.toLowerCase()
-    return (
-      item.name.toLowerCase().includes(q) ||
-      item.kelas.toLowerCase().includes(q)
-    )
-  })
 
   const isSubmittingRef = useRef(false)
 
@@ -890,141 +844,6 @@ export default function ExamSession() {
         >
           📡 Simulasi: Putuskan Koneksi
         </button>
-      )}
-      {isLookupOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-3xl rounded-2xl border border-line bg-primary p-6 shadow-xl flex flex-col gap-4 max-h-[85vh]">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-ink">Referensi Jawaban Mata Pelajaran</h3>
-                <p className="text-xs text-th-grey">
-                  Menampilkan data pengerjaan santri lintas seluruh kelas pada mapel ini.
-                </p>
-              </div>
-              <input
-                type="text"
-                value={lookupSearch}
-                onChange={(e) => setLookupSearch(e.target.value)}
-                placeholder="Cari nama santri atau kelas..."
-                className="w-full sm:w-64 rounded-xl border border-line bg-page px-3.5 py-2 text-sm text-ink outline-none focus:border-th-blue-dark"
-              />
-            </div>
-
-            {loadingLookup ? (
-              <p className="py-12 text-center text-sm text-th-grey">Memuat data santri...</p>
-            ) : filteredLookupList.length === 0 ? (
-              <p className="py-12 text-center text-sm text-th-grey">
-                Tidak ada data pengerjaan ditemukan untuk pencarian tersebut.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 overflow-hidden flex-1 min-h-0">
-                <div className="overflow-y-auto border border-line rounded-xl bg-page p-2 flex flex-col gap-1.5">
-                  {filteredLookupList.map((item) => {
-                    const isSelected = selectedLookupUser?.session_id === item.session_id
-                    return (
-                      <button
-                        key={item.session_id}
-                        type="button"
-                        onClick={() => setSelectedLookupUser(item)}
-                        className={`w-full text-left rounded-lg px-3 py-2.5 transition-all cursor-pointer border ${
-                          isSelected
-                            ? 'bg-th-blue border-th-blue-dark text-th-blue-darker font-semibold'
-                            : 'bg-primary border-transparent hover:border-line text-ink'
-                        }`}
-                      >
-                        <p className="text-sm truncate">{item.name}</p>
-                        <p className="text-[11px] text-th-grey">
-                          Kelas {item.kelas} • {item.answers.length} Soal Terjawab
-                        </p>
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {/* Kolom Kanan: Ringkasan & Daftar Jawaban Santri Terpilih */}
-                <div className="md:col-span-2 overflow-y-auto border border-line rounded-xl bg-page p-4 flex flex-col gap-3">
-                  {selectedLookupUser ? (
-                    <>
-                      {/* Header Nama & Status */}
-                      <div className="flex items-center justify-between border-b border-line pb-2.5">
-                        <div>
-                          <p className="text-sm font-bold text-ink">
-                            {selectedLookupUser.name}
-                          </p>
-                          <p className="text-xs text-th-grey">
-                            Kelas {selectedLookupUser.kelas} • Total {selectedLookupUser.answers.length} Soal Terjawab
-                          </p>
-                        </div>
-                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-th-blue text-th-blue-darker font-semibold">
-                          {selectedLookupUser.session_status}
-                        </span>
-                      </div>
-
-                      {/* Ringkasan Total per Tipe Soal */}
-                      {selectedLookupUser.summary && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          <div className="rounded-lg border border-line bg-primary px-3 py-2">
-                            <p className="text-[11px] text-th-grey">Pilihan Ganda</p>
-                            <p className="text-sm font-bold text-ink">{selectedLookupUser.summary.pg} Soal</p>
-                          </div>
-                          <div className="rounded-lg border border-line bg-primary px-3 py-2">
-                            <p className="text-[11px] text-th-grey">PG Kompleks</p>
-                            <p className="text-sm font-bold text-ink">{selectedLookupUser.summary.pg_kompleks} Soal</p>
-                          </div>
-                          <div className="rounded-lg border border-line bg-primary px-3 py-2">
-                            <p className="text-[11px] text-th-grey">Isian Singkat</p>
-                            <p className="text-sm font-bold text-ink">{selectedLookupUser.summary.isian} Soal</p>
-                          </div>
-                          <div className="rounded-lg border border-line bg-primary px-3 py-2">
-                            <p className="text-[11px] text-th-grey">Esai</p>
-                            <p className="text-sm font-bold text-ink">{selectedLookupUser.summary.esai} Soal</p>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Daftar Jawaban Lengkap (Scrollable) */}
-                      <div className="flex flex-col gap-2.5 pr-1">
-                        {selectedLookupUser.answers.map((ans) => (
-                          <div
-                            key={ans.question_id}
-                            className="rounded-xl border border-line bg-primary p-3 text-xs space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-ink">Soal #{ans.nomor}</span>
-                              <span className="rounded-md bg-page border border-line px-2 py-0.5 text-[10px] font-semibold text-th-grey">
-                                {ans.type_label}
-                              </span>
-                            </div>
-                            <p className="text-th-grey leading-relaxed">{ans.pertanyaan}</p>
-                            <div className="rounded-lg bg-th-blue/30 border border-th-blue-dark/30 px-3 py-2">
-                              <p className="font-bold text-th-blue-darker whitespace-pre-wrap">
-                                {ans.display_answer}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-sm text-th-grey text-center my-auto">
-                      Pilih salah satu santri di sebelah kiri untuk melihat jawabannya.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end pt-2 border-t border-line">
-              <ButtonUni
-                type="button"
-                onClick={() => setIsLookupOpen(false)}
-                className="bg-th-rose text-th-rose-darker border border-th-rose-dark px-5 py-2 text-xs font-bold"
-              >
-                Tutup Panel
-              </ButtonUni>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   )

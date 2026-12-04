@@ -49,22 +49,31 @@ if (!$session) {
         ], 'Sesi sudah selesai.');
     }
 
+    if ($user['role'] === 'santri') {
+        $err = examStartError($examRow, $studentId);
+        if ($err !== null) {
+            fail($err, 403);
+        }
+    }
+
     $ins = db()->prepare("INSERT INTO exam_sessions (exam_id, student_id, started_at, remaining_seconds, status) VALUES (?, ?, NOW(), ?, 'in_progress')");
     $ins->execute([$examId, $studentId, $durasiSeconds]);
     $sessionId = (int) db()->lastInsertId();
 
+    $newSess = db()->prepare('SELECT * FROM exam_sessions WHERE id = ? LIMIT 1');
+    $newSess->execute([$sessionId]);
+    $remainingNew = max(0, sessionDeadline($newSess->fetch() ?: ['started_at' => date('Y-m-d H:i:s')], $examRow) - time());
+
     ok([
         'session_id' => $sessionId,
         'status' => 'in_progress',
-        'remaining_seconds' => $durasiSeconds,
+        'remaining_seconds' => $remainingNew,
         'saved_answers' => (object) [],
     ], 'Sesi dimulai.');
 }
 
 $sessionId = (int) $session['id'];
-$startedAt = strtotime($session['started_at']);
-$elapsed = time() - ($startedAt ?: time());
-$remaining = max(0, $durasiSeconds - $elapsed);
+$remaining = max(0, sessionDeadline($session, $examRow) - time());
 
 $ans = db()->prepare('SELECT question_id, selected_option_ids, answer_text FROM exam_answers WHERE session_id = ?');
 $ans->execute([$sessionId]);

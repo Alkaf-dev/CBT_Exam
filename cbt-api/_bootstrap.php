@@ -23,6 +23,8 @@ if (!function_exists('env')) {
     }
 }
 
+date_default_timezone_set((string) env('APP_TIMEZONE', 'Asia/Jakarta'));
+
 header('Content-Type: application/json; charset=utf-8');
 
 // $allowedOrigins = array_filter(array_map('trim', explode(',', getenv('CORS_ALLOWED_ORIGINS') ?: 'http://localhost:5173,http://127.0.0.1:5173')));
@@ -88,9 +90,12 @@ function db(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
+        // Samakan zona waktu MySQL dengan PHP agar NOW() dan time() konsisten
+        $pdo->exec("SET time_zone = '" . date('P') . "'");
     } catch (PDOException $e) {
         http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Koneksi database gagal: ' . $e->getMessage()]);
+        error_log('CBT DB connect error: ' . $e->getMessage());
+        echo json_encode(['success' => false, 'message' => env('APP_DEBUG', '') === '1' ? 'Koneksi database gagal: ' . $e->getMessage() : 'Koneksi database gagal.']);
         exit;
     }
 
@@ -277,4 +282,148 @@ function apiBaseUrl(): string
     }
     $base = rtrim($base, '/');
     return $proto . '://' . $host . $base;
+}
+
+function requireSuperAdmin(): array
+{
+    $user = requireAuth();
+    if ($user['role'] !== 'super_admin') {
+        fail('Forbidden', 403);
+    }
+    return $user;
+}
+
+function isStaff(array $user): bool
+{
+    return in_array($user['role'], ['guru', 'super_admin'], true);
+}
+
+/**
+ * Rentang waktu ujian [mulai, selesai] sebagai timestamp, atau null jika jadwal tidak lengkap.
+ */
+function examWindow(array $exam): ?array
+{
+    $tanggal = (string) ($exam['tanggal'] ?? '');
+    $mulai = (string) ($exam['jam_mulai'] ?? '');
+    $selesai = (string) ($exam['jam_selesai'] ?? '');
+    if ($tanggal === '' || $mulai === '' || $selesai === '') {
+        return null;
+    }
+    $start = strtotime($tanggal . ' ' . $mulai);
+    $end = strtotime($tanggal . ' ' . $selesai);
+    if ($start === false || $end === false) {
+        return null;
+    }
+    if ($end <= $start) {
+        $end += 86400; // ujian melewati tengah malam
+    }
+    return [$start, $end];
+}
+
+function studentClassId(int $studentId): ?int
+{
+    $stmt = db()->prepare('SELECT class_id FROM students WHERE id = ? LIMIT 1');
+    $stmt->execute([$studentId]);
+    $cid = $stmt->fetchColumn();
+    return ($cid === false || $cid === null) ? null : (int) $cid;
+}
+
+/**
+ * Apakah ujian ditujukan untuk kelas santri ini. Ujian tanpa kelas = untuk semua kelas.
+ */
+function examIsForStudent(int $examId, int $studentId): bool
+{
+    $stmt = db()->prepare('SELECT class_id FROM exam_classes WHERE exam_id = ?');
+    $stmt->execute([$examId]);
+    $classIds = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    if (empty($classIds)) {
+        return true;
+    }
+    $own = studentClassId($studentId);
+    return $own !== null && in_array($own, $classIds, true);
+}
+
+/**
+ * Pesan penolakan bila santri tidak boleh memulai ujian sekarang, atau null jika boleh.
+ */
+function examStartError(array $exam, int $studentId): ?string
+{
+    if (($exam['status'] ?? '') !== 'aktif') {
+        return 'Ujian belum dibuka atau sudah ditutup.';
+    }
+    if (!examIsForStudent((int) $exam['id'], $studentId)) {
+        return 'Ujian ini bukan untuk kelas Anda.';
+    }
+    $window = examWindow($exam);
+    if ($window !== null) {
+        [$start, $end] = $window;
+        $now = time();
+        if ($now < $start) {
+            return 'Ujian belum dimulai. Jadwal: ' . date('d-m-Y H:i', $start) . '.';
+        }
+        if ($now > $end) {
+            return 'Waktu pelaksanaan ujian sudah berakhir.';
+        }
+    }
+    return null;
+}
+
+/**
+ * Batas akhir pengerjaan sesi (timestamp): durasi sejak mulai, dibatasi jam selesai ujian.
+ */
+function sessionDeadline(array $session, array $exam): int
+{
+    $started = strtotime((string) $session['started_at']) ?: time();
+    $deadline = $started + ((int) $exam['durasi']) * 60;
+    $window = examWindow($exam);
+    if ($window !== null && $window[1] > $started) {
+        $deadline = min($deadline, $window[1]);
+    }
+    return $deadline;
+}
+
+// ---- Pembatasan percobaan login (berbasis file, tanpa tabel tambahan) ----
+
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCK_SECONDS = 300;
+
+function loginThrottleFile(string $identifier): string
+{
+    $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'cbt_login_throttle';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    return $dir . DIRECTORY_SEPARATOR . hash('sha256', strtolower($identifier) . '|' . $ip) . '.json';
+}
+
+function loginThrottleState(string $identifier): array
+{
+    $file = loginThrottleFile($identifier);
+    $data = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
+    return is_array($data) ? $data + ['count' => 0, 'first' => 0] : ['count' => 0, 'first' => 0];
+}
+
+function loginThrottleCheck(string $identifier): void
+{
+    $state = loginThrottleState($identifier);
+    $wait = ($state['first'] + LOGIN_LOCK_SECONDS) - time();
+    if ($state['count'] >= LOGIN_MAX_ATTEMPTS && $wait > 0) {
+        fail('Terlalu banyak percobaan login. Coba lagi dalam ' . (int) ceil($wait / 60) . ' menit.', 429);
+    }
+}
+
+function loginThrottleFail(string $identifier): void
+{
+    $state = loginThrottleState($identifier);
+    if (time() - (int) $state['first'] > LOGIN_LOCK_SECONDS) {
+        $state = ['count' => 0, 'first' => time()];
+    }
+    $state['count']++;
+    @file_put_contents(loginThrottleFile($identifier), json_encode($state), LOCK_EX);
+}
+
+function loginThrottleReset(string $identifier): void
+{
+    @unlink(loginThrottleFile($identifier));
 }

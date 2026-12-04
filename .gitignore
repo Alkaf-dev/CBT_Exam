@@ -32,3 +32,6 @@ cbt-api/uploads/*
 cbt-api/config.php
 database/private/
 *.zip
+
+# Konfigurasi & paket upload hosting
+deploy/

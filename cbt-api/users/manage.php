@@ -9,6 +9,9 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $isSuperAdmin = $user['role'] === 'super_admin';
 
 if ($method === 'GET') {
+    if (!isStaff($user)) {
+        fail('Forbidden', 403);
+    }
     $role = (string) ($_GET['role'] ?? '');
     $params = [];
 
@@ -187,6 +190,20 @@ if ($method === 'PUT' || $method === 'PATCH') {
     }
 
     $action = (string) input('action', '');
+
+    $targetStmt = db()->prepare('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $targetStmt->execute([$id]);
+    $targetRole = $targetStmt->fetchColumn();
+    if (!$isSuperAdmin && $action !== 'update_subjects' && $targetRole !== 'santri') {
+        fail('Guru hanya dapat mengubah data santri.', 403);
+    }
+    if (!$isSuperAdmin && $action === 'update_subjects' && $id !== (int) $user['id']) {
+        $own = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
+        $own->execute([(int) $user['id']]);
+        if ((int) $own->fetchColumn() !== $id) {
+            fail('Hanya Super Admin yang dapat mengubah mapel guru lain.', 403);
+        }
+    }
 
     if ($action === 'update_subjects') {
         $stmt = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');

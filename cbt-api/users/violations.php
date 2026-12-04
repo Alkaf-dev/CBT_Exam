@@ -6,7 +6,7 @@ require __DIR__ . '/../_bootstrap.php';
 
 method('GET');
 
-requireAuth();
+requireAdmin();
 
 $userId = (int) ($_GET['user_id'] ?? 0);
 if ($userId <= 0) {

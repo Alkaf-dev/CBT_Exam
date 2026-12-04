@@ -6,7 +6,8 @@ require __DIR__ . '/../_bootstrap.php';
 
 method('GET');
 
-requireAuth();
+// Rekap jawaban semua santri: hanya untuk guru/admin
+requireAdmin();
 
 $examId = (int) ($_GET['exam_id'] ?? 0);
 if ($examId <= 0) {

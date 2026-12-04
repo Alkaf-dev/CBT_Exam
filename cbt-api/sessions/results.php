@@ -78,6 +78,10 @@ if ($method === 'GET') {
         if ($user['role'] === 'santri' && (int) $session['student_id'] !== (int) (studentIdForUser((int) $user['id']) ?? -1)) {
             fail('Forbidden', 403);
         }
+        // Pembahasan & kunci baru boleh dilihat santri setelah ujiannya selesai
+        if ($user['role'] === 'santri' && $session['status'] === 'in_progress') {
+            fail('Hasil belum tersedia: ujian masih berlangsung.', 403);
+        }
 
         $examId = (int) $session['exam_id'];
         $studentId = (int) $session['student_id'];

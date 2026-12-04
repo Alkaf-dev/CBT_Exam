@@ -1,0 +1,239 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Tes otomatis aturan keamanan API CBT.
+ *
+ * Menjalankan server PHP sementara, membuat data uji (santri, guru, ujian) di database,
+ * menguji aksesnya, lalu menghapus semua data uji tersebut.
+ *
+ * Jalankan dari folder proyek:  php tests/api-security-test.php
+ * Database memakai DB_* environment variable / cbt-api/config.php (default: cbt, root, tanpa password).
+ * JANGAN jalankan terhadap database produksi.
+ */
+
+$root = dirname(__DIR__);
+$config = is_file("$root/cbt-api/config.php") ? require "$root/cbt-api/config.php" : [];
+$cfg = fn(string $k, string $d) => getenv($k) !== false ? (string) getenv($k) : (string) ($config[$k] ?? $d);
+
+date_default_timezone_set($cfg('APP_TIMEZONE', 'Asia/Jakarta'));
+$pdo = new PDO(
+    sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $cfg('DB_HOST', '127.0.0.1'), $cfg('DB_PORT', '3306'), $cfg('DB_NAME', 'cbt')),
+    $cfg('DB_USER', 'root'),
+    $cfg('DB_PASS', ''),
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
+);
+$pdo->exec("SET time_zone = '" . date('P') . "'");
+
+// ---------- Server sementara ----------
+$port = 18000 + random_int(0, 999);
+$base = "http://127.0.0.1:$port/cbt-api";
+$server = proc_open(
+    [PHP_BINARY, '-S', "127.0.0.1:$port", '-t', "$root/cbt-api", "$root/cbt-api/router.php"],
+    [0 => ['pipe', 'r'], 1 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'], 2 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w']],
+    $pipes
+);
+for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
+    usleep(100000);
+}
+
+// ---------- HTTP helper (cookie per "browser") ----------
+function http(string $method, string $url, ?array $body, array &$cookies): array
+{
+    $headers = ['Content-Type: application/json'];
+    if ($cookies) {
+        $headers[] = 'Cookie: ' . implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($cookies), $cookies));
+    }
+    $ctx = stream_context_create(['http' => [
+        'method' => $method,
+        'header' => implode("\r\n", $headers),
+        'content' => $body !== null ? json_encode($body) : '',
+        'ignore_errors' => true,
+    ]]);
+    $raw = @file_get_contents($url, false, $ctx);
+    $status = 0;
+    foreach ($http_response_header ?? [] as $h) {
+        if (preg_match('#^HTTP/\S+ (\d+)#', $h, $m)) {
+            $status = (int) $m[1];
+        }
+        if (preg_match('/^Set-Cookie:\s*([^=]+)=([^;]*)/i', $h, $m)) {
+            $cookies[$m[1]] = $m[2];
+        }
+    }
+    return [$status, json_decode((string) $raw, true)];
+}
+
+$passed = 0;
+$failed = 0;
+function check(string $name, bool $ok, string $detail = ''): void
+{
+    global $passed, $failed;
+    $ok ? $passed++ : $failed++;
+    echo ($ok ? "  [OK]   " : "  [GAGAL] ") . $name . ($ok || $detail === '' ? '' : "  ($detail)") . PHP_EOL;
+}
+
+// ---------- Data uji ----------
+$tag = 'zztest_' . bin2hex(random_bytes(3));
+$pw = 'Rahasia#' . bin2hex(random_bytes(3));
+$hash = password_hash($pw, PASSWORD_BCRYPT);
+$created = ['users' => [], 'exams' => [], 'classes' => [], 'subjects' => []];
+
+try {
+    $pdo->prepare('INSERT INTO classes (tingkat, name) VALUES (?, ?)')->execute(['99', "$tag-A"]);
+    $classA = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO classes (tingkat, name) VALUES (?, ?)')->execute(['99', "$tag-B"]);
+    $classB = (int) $pdo->lastInsertId();
+    $created['classes'] = [$classA, $classB];
+    $pdo->prepare('INSERT INTO subjects (kode, name) VALUES (?, ?)')->execute([substr($tag, 0, 20), "Mapel $tag"]);
+    $subjectId = (int) $pdo->lastInsertId();
+    $created['subjects'][] = $subjectId;
+    $semesterId = (int) ($pdo->query('SELECT id FROM semesters ORDER BY is_active DESC, id LIMIT 1')->fetchColumn() ?: 0);
+    if ($semesterId === 0) {
+        throw new RuntimeException('Butuh minimal satu semester di database.');
+    }
+
+    $mkUser = function (string $suffix, string $role) use ($pdo, $tag, $hash, &$created): int {
+        $pdo->prepare("INSERT INTO users (username, email, password_hash, role, nama_lengkap, status) VALUES (?, ?, ?, ?, ?, 'active')")
+            ->execute(["{$tag}_$suffix", "{$tag}_$suffix@test.local", $hash, $role, "Uji $suffix"]);
+        $id = (int) $pdo->lastInsertId();
+        $created['users'][] = $id;
+        return $id;
+    };
+    $santriUser = $mkUser('santri', 'santri');
+    $pdo->prepare('INSERT INTO students (user_id, class_id, nis) VALUES (?, ?, ?)')->execute([$santriUser, $classA, "{$tag}_nis"]);
+    $studentId = (int) $pdo->lastInsertId();
+    $guruUser = $mkUser('guru', 'guru');
+    $pdo->prepare('INSERT INTO teachers (user_id) VALUES (?)')->execute([$guruUser]);
+    $adminUser = $mkUser('admin', 'super_admin');
+
+    $mkExam = function (string $judul, string $status, ?int $classId, string $mulai, string $selesai) use ($pdo, $subjectId, $semesterId, $adminUser, &$created): int {
+        $pdo->prepare('INSERT INTO exams (subject_id, semester_id, created_by, judul, durasi, tanggal, jam_mulai, jam_selesai, status) VALUES (?, ?, ?, ?, 60, ?, ?, ?, ?)')
+            ->execute([$subjectId, $semesterId, $adminUser, $judul, date('Y-m-d', strtotime($mulai)), date('H:i:s', strtotime($mulai)), date('H:i:s', strtotime($selesai)), $status]);
+        $id = (int) $pdo->lastInsertId();
+        if ($classId !== null) {
+            $pdo->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)')->execute([$id, $classId]);
+        }
+        $created['exams'][] = $id;
+        return $id;
+    };
+    $examOpen = $mkExam('Ujian terbuka', 'aktif', $classA, '-30 minutes', '+90 minutes');
+    $examDraft = $mkExam('Ujian draft', 'draft', $classA, '-30 minutes', '+90 minutes');
+    $examOther = $mkExam('Ujian kelas lain', 'aktif', $classB, '-30 minutes', '+90 minutes');
+    $examLater = $mkExam('Ujian belum mulai', 'aktif', $classA, '+3 hours', '+5 hours');
+
+    $pdo->prepare("INSERT INTO questions (exam_id, tipe, pertanyaan, poin, urutan) VALUES (?, 'pg', 'Berapa 1+1?', 10, 1)")->execute([$examOpen]);
+    $qid = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO question_options (question_id, teks_opsi, is_correct, urutan) VALUES (?, ?, ?, ?)')->execute([$qid, '2', 1, 1]);
+    $correctOpt = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO question_options (question_id, teks_opsi, is_correct, urutan) VALUES (?, ?, ?, ?)')->execute([$qid, '3', 0, 2]);
+
+    // ---------- Tes ----------
+    $s = [];
+    $g = [];
+    [$st] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_santri", 'password' => $pw], $s);
+    check('Santri bisa login', $st === 200, "status $st");
+    [$st] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_guru", 'password' => $pw], $g);
+    check('Guru bisa login', $st === 200, "status $st");
+
+    echo PHP_EOL . "Daftar ujian & soal (santri)" . PHP_EOL;
+    [, $res] = http('GET', "$base/exams/manage.php", null, $s);
+    $ids = array_map(fn($e) => (int) $e['id'], $res['data'] ?? []);
+    check('Ujian draft tidak terlihat', !in_array($examDraft, $ids, true));
+    check('Ujian kelas lain tidak terlihat', !in_array($examOther, $ids, true));
+    check('Ujian kelasnya terlihat', in_array($examOpen, $ids, true));
+
+    [$st, $res] = http('GET', "$base/exams/questions.php?exam_id=$examOpen", null, $s);
+    $json = json_encode($res);
+    check('Soal ujian terbuka bisa dimuat', $st === 200, "status $st");
+    check('Soal TIDAK berisi kunci jawaban', !str_contains($json, '"kunci"') && !str_contains($json, '"is_correct"'));
+    [$st] = http('GET', "$base/exams/questions.php?exam_id=$examDraft", null, $s);
+    check('Soal ujian draft ditolak', $st === 403, "status $st");
+
+    echo PHP_EOL . "Memulai ujian" . PHP_EOL;
+    [$st] = http('POST', "$base/sessions/start.php", ['exam_id' => $examDraft], $s);
+    check('Mulai ujian draft ditolak', $st === 403, "status $st");
+    [$st] = http('POST', "$base/sessions/start.php", ['exam_id' => $examOther], $s);
+    check('Mulai ujian kelas lain ditolak', $st === 403, "status $st");
+    [$st] = http('POST', "$base/sessions/start.php", ['exam_id' => $examLater], $s);
+    check('Mulai ujian sebelum jadwal ditolak', $st === 403, "status $st");
+    [$st, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examOpen], $s);
+    $sessionId = (int) ($res['data']['session_id'] ?? 0);
+    check('Mulai ujian terbuka berhasil', $st === 200 && $sessionId > 0, "status $st");
+
+    echo PHP_EOL . "Selama ujian" . PHP_EOL;
+    [$st] = http('GET', "$base/sessions/results.php?session_id=$sessionId", null, $s);
+    check('Hasil/kunci sesi berjalan ditolak', $st === 403, "status $st");
+    [$st] = http('GET', "$base/sessions/submission_reference.php?exam_id=$examOpen", null, $s);
+    check('Jawaban santri lain ditolak', $st === 403, "status $st");
+    [$st] = http('POST', "$base/sessions/save_answer.php", ['session_id' => $sessionId, 'question_id' => $qid, 'selected_option_ids' => $correctOpt], $s);
+    $isCorrect = $pdo->query("SELECT is_correct FROM exam_answers WHERE session_id = $sessionId AND question_id = $qid")->fetchColumn();
+    check('Jawaban PG (angka tunggal) dinilai benar', $st === 200 && (int) $isCorrect === 1, "status $st, is_correct=" . var_export($isCorrect, true));
+
+    $pdo->prepare('UPDATE exam_sessions SET started_at = NOW() - INTERVAL 3 HOUR WHERE id = ?')->execute([$sessionId]);
+    [$st] = http('POST', "$base/sessions/save_answer.php", ['session_id' => $sessionId, 'question_id' => $qid, 'selected_option_ids' => [$correctOpt]], $s);
+    check('Simpan jawaban setelah waktu habis ditolak', $st === 403, "status $st");
+
+    echo PHP_EOL . "Data pengguna" . PHP_EOL;
+    [$st] = http('GET', "$base/users/manage.php", null, $s);
+    check('Santri tidak bisa melihat daftar user', $st === 403, "status $st");
+    [$st] = http('GET', "$base/users/violations.php?user_id=$santriUser", null, $s);
+    check('Santri tidak bisa melihat pelanggaran', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $adminUser, 'password' => 'diretas123'], $g);
+    check('Guru tidak bisa ganti password super admin', $st === 403, "status $st");
+    [$st] = http('POST', "$base/academic/master.php", ['type' => 'class', 'tingkat' => '1', 'name' => 'x'], $g);
+    check('Guru tidak bisa mengubah data master', $st === 403, "status $st");
+    echo PHP_EOL . "Data master (super admin)" . PHP_EOL;
+    $a = [];
+    http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_admin", 'password' => $pw], $a);
+    [$st, $res] = http('POST', "$base/academic/master.php", ['type' => 'subject', 'kode' => substr($tag, -8), 'name' => "Mapel baru $tag"], $a);
+    $newSubject = (int) ($res['data']['id'] ?? 0);
+    if ($newSubject > 0) {
+        $created['subjects'][] = $newSubject;
+    }
+    check('Tambah mapel', $st === 200 && $newSubject > 0, "status $st");
+    [$st] = http('PUT', "$base/academic/master.php", ['type' => 'subject', 'id' => $newSubject, 'kode' => substr($tag, -8), 'name' => "Mapel ubah $tag"], $a);
+    $name = $pdo->query("SELECT name FROM subjects WHERE id = $newSubject")->fetchColumn();
+    check('Ubah mapel', $st === 200 && $name === "Mapel ubah $tag", "status $st");
+    [$st] = http('DELETE', "$base/academic/master.php", ['type' => 'subject', 'id' => $newSubject], $a);
+    check('Hapus mapel', $st === 200, "status $st");
+    [$st] = http('DELETE', "$base/academic/master.php", ['type' => 'class', 'id' => $classA], $a);
+    check('Kelas yang masih ada santrinya tidak bisa dihapus', $st === 409, "status $st");
+
+    echo PHP_EOL . "Lainnya" . PHP_EOL;
+    [$st] = http('POST', "$base/auth/offline.php", null, $s);
+    check('Endpoint offline tersedia', $st === 200, "status $st");
+
+    echo PHP_EOL . "Login" . PHP_EOL;
+    $x = [];
+    $last = 0;
+    for ($i = 0; $i < 6; $i++) {
+        [$last] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_nobody", 'password' => 'salah'], $x);
+    }
+    check('Login salah berulang diblokir sementara', $last === 429, "status $last");
+} catch (Throwable $e) {
+    $failed++;
+    echo '  [ERROR] ' . $e->getMessage() . PHP_EOL;
+} finally {
+    // ---------- Bersihkan data uji ----------
+    $in = fn(array $ids) => $ids ? implode(',', array_map('intval', $ids)) : '0';
+    $e = $in($created['exams']);
+    $u = $in($created['users']);
+    $pdo->exec("DELETE a FROM exam_answers a JOIN exam_sessions s ON s.id = a.session_id WHERE s.exam_id IN ($e)");
+    $pdo->exec("DELETE FROM exam_results WHERE exam_id IN ($e)");
+    $pdo->exec("DELETE FROM exam_violations WHERE exam_id IN ($e)");
+    $pdo->exec("DELETE FROM exam_sessions WHERE exam_id IN ($e)");
+    $pdo->exec("DELETE o FROM question_options o JOIN questions q ON q.id = o.question_id WHERE q.exam_id IN ($e)");
+    $pdo->exec("DELETE FROM questions WHERE exam_id IN ($e)");
+    $pdo->exec("DELETE FROM exam_classes WHERE exam_id IN ($e)");
+    $pdo->exec("DELETE FROM exams WHERE id IN ($e)");
+    $pdo->exec("DELETE FROM students WHERE user_id IN ($u)");
+    $pdo->exec("DELETE FROM teachers WHERE user_id IN ($u)");
+    $pdo->exec("DELETE FROM users WHERE id IN ($u)");
+    $pdo->exec('DELETE FROM classes WHERE id IN (' . $in($created['classes']) . ')');
+    $pdo->exec('DELETE FROM subjects WHERE id IN (' . $in($created['subjects']) . ')');
+    proc_terminate($server);
+}
+
+echo PHP_EOL . "Hasil: $passed lulus, $failed gagal" . PHP_EOL;
+exit($failed > 0 ? 1 : 0);

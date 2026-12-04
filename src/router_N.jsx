@@ -4,11 +4,6 @@ import RequireAuth from './components/RequireAuth'
 import Theme from './pages/Theme'
 import Dashboard from './pages/Dashboard'
 import ThemeAdmin from './pages/admin/ThemeAdmin'
-import DashboardAdmin from './pages/admin/DashboardAdmin'
-import DataSiswa from './pages/admin/DataSiswa'
-import DataUser from './pages/admin/DataUser'
-import DaftarUjian from './pages/admin/DaftarUjian'
-import EditSoal from './pages/admin/EditSoal'
 import Exams from './pages/Exams'
 import ExamSession from './pages/ExamSession'
 import HasilUjianPage from './pages/HasilUjianPage'
@@ -17,6 +12,12 @@ import Suspended from './pages/Suspended'
 import Testing from './components/atom/Testing'
 import Auth from './pages/Auth'
 import ChangePassword from './pages/ChangePassword'
+
+// Halaman admin dimuat terpisah (lazy) agar santri tidak ikut mengunduh kodenya
+const lazyPage = (load, props = {}) => async () => {
+  const { default: Page } = await load()
+  return { Component: () => <Page {...props} /> }
+}
 
 export const router = createBrowserRouter([
   {
@@ -39,12 +40,13 @@ export const router = createBrowserRouter([
             path: '/admin',
             element: <ThemeAdmin />,
             children: [
-              { index: true, element: <DashboardAdmin /> },
-              { path: 'daftar-siswa', element: <DataSiswa mode="overview" /> },
-              { path: 'daftar-ujian', element: <DaftarUjian /> },
-              { path: 'daftar-ujian/:examId', element: <EditSoal /> },
-              { path: 'daftar-nilai', element: <DataSiswa mode="nilai" /> },
-              { path: 'user', element: <DataUser /> },
+              { index: true, lazy: lazyPage(() => import('./pages/admin/DashboardAdmin')) },
+              { path: 'daftar-siswa', lazy: lazyPage(() => import('./pages/admin/DataSiswa'), { mode: 'overview' }) },
+              { path: 'daftar-ujian', lazy: lazyPage(() => import('./pages/admin/DaftarUjian')) },
+              { path: 'daftar-ujian/:examId', lazy: lazyPage(() => import('./pages/admin/EditSoal')) },
+              { path: 'daftar-nilai', lazy: lazyPage(() => import('./pages/admin/DataSiswa'), { mode: 'nilai' }) },
+              { path: 'user', lazy: lazyPage(() => import('./pages/admin/DataUser')) },
+              { path: 'data-master', lazy: lazyPage(() => import('./pages/admin/DataMaster')) },
             ],
           },
           // Standalone / Fullscreen untuk pengerjaan ujian (tanpa sidebar)

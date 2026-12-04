@@ -33,8 +33,13 @@ if ($method === 'GET') {
     $stmt->execute([$studentId, $studentId]);
     $rows = $stmt->fetchAll();
 
+    $isStudent = $user['role'] === 'santri';
     $out = [];
     foreach ($rows as $e) {
+        // Santri hanya melihat ujian yang sudah dibuka/selesai dan ditujukan untuk kelasnya
+        if ($isStudent && ($e['status'] === 'draft' || !examIsForStudent((int) $e['id'], (int) $studentId))) {
+            continue;
+        }
         $out[] = [
             'id' => (int) $e['id'],
             'subject_id' => (int) $e['subject_id'],

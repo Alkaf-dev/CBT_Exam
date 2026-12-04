@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:api": "php tests/api-security-test.php",
     "api": "set -a; [ -f cbt-api/.env ] && . cbt-api/.env; set +a; php -S 127.0.0.1:8080 -t cbt-api cbt-api/router.php"
   },
   "dependencies": {

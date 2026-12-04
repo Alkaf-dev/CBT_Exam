@@ -1,7 +1,10 @@
 @import url('https://fonts.googleapis.com/css2?family=Zalando+Sans:ital,wght@0,200..900;1,200..900&display=swap');
 @import 'tailwindcss';
 @import "tw-fade";
-@import "@flaticon/flaticon-uicons/css/all/all.css";
+@import "@flaticon/flaticon-uicons/css/bold/rounded.css";
+@import "@flaticon/flaticon-uicons/css/regular/rounded.css";
+@import "@flaticon/flaticon-uicons/css/regular/straight.css";
+@import "@flaticon/flaticon-uicons/css/solid/rounded.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 

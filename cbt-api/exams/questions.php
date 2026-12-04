@@ -62,11 +62,40 @@ if ($method === 'GET') {
         fail('exam_id wajib diisi.');
     }
 
+    $isStudent = !isStaff($user);
+    if ($isStudent) {
+        // Santri hanya boleh melihat soal saat ujiannya bisa/sedang dikerjakan
+        $sid = studentIdForUser((int) $user['id']) ?? -1;
+        $chk = db()->prepare("SELECT id FROM exam_sessions WHERE exam_id = ? AND student_id = ? AND status = 'in_progress' LIMIT 1");
+        $chk->execute([$examId, $sid]);
+        if (!$chk->fetch()) {
+            $ex = db()->prepare('SELECT * FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+            $ex->execute([$examId]);
+            $examRow = $ex->fetch();
+            $done = db()->prepare("SELECT id FROM exam_sessions WHERE exam_id = ? AND student_id = ? AND status <> 'in_progress' LIMIT 1");
+            $done->execute([$examId, $sid]);
+            if (!$examRow || $done->fetch() || examStartError($examRow, $sid) !== null) {
+                fail('Soal hanya dapat dibuka saat ujian berlangsung.', 403);
+            }
+        }
+    }
+
     $stmt = db()->prepare('SELECT * FROM questions WHERE exam_id = ? ORDER BY urutan, id');
     $stmt->execute([$examId]);
     $questions = $stmt->fetchAll();
 
     $out = array_map(fn($q) => questionWithOptions(db(), $q), $questions);
+    if ($isStudent) {
+        // Jangan pernah kirim kunci jawaban ke santri
+        $out = array_map(function ($q) {
+            unset($q['kunci']);
+            $q['options'] = array_map(function ($o) {
+                unset($o['is_correct']);
+                return $o;
+            }, $q['options']);
+            return $q;
+        }, $out);
+    }
     ok($out, 'OK');
 }
 
