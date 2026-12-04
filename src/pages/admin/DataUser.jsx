@@ -3,6 +3,7 @@ import { ButtonUni } from '../../components/atom/Button'
 import { SearchBar } from '../../components/atom/SearchBar'
 import { useCBTStore } from '../../data/store/useCBTStore'
 import { apiRequest } from '../../api/client'
+import ImportSantriDialog from '../../components/ImportSantriDialog'
 
 const DEFAULT_AVATAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23e5e7eb'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%239ca3af'/%3E%3Cellipse cx='32' cy='56' rx='20' ry='14' fill='%239ca3af'/%3E%3C/svg%3E"
 
@@ -302,6 +303,7 @@ function DataUser() {
   const [resetPassword, setResetPassword] = useState('')
   const [confirm, setConfirm] = useState(null)
   const [selected, setSelected] = useState([])
+  const [importOpen, setImportOpen] = useState(false)
 
   const fetchUsers = async () => {
     try {
@@ -466,12 +468,25 @@ function DataUser() {
     setError('')
     try {
       await apiRequest('/users/manage.php', { method: 'PUT', body: { id: resetTarget.id, password: resetPassword } })
-      flash(`Password ${resetTarget.nama_lengkap} direset menjadi: ${resetPassword}`)
+      flash(`Password ${resetTarget.nama_lengkap} direset menjadi: ${resetPassword} (wajib diganti saat login)`)
       setResetTarget(null)
+      await fetchUsers()
     } catch (err) {
       setError(err.message || 'Gagal mereset password.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const resetRequests = users.filter((u) => u.reset_requested_at)
+
+  const handleDismissRequest = async (u) => {
+    setError('')
+    try {
+      await apiRequest('/users/manage.php', { method: 'PUT', body: { id: u.id, action: 'dismiss_reset_request' } })
+      await fetchUsers()
+    } catch (err) {
+      setError(err.message || 'Gagal mengabaikan permintaan.')
     }
   }
 
@@ -486,6 +501,10 @@ function DataUser() {
       } else if (action.type === 'bulk-delete') {
         await apiRequest('/users/manage.php', { method: 'DELETE', body: { ids: selected } })
         flash(`${selected.length} user dihapus.`)
+        setSelected([])
+      } else if (action.type === 'bulk-password') {
+        await apiRequest('/users/manage.php', { method: 'PUT', body: { action: 'require_password_change', ids: selected } })
+        flash(`${selected.length} user wajib ganti password saat login berikutnya.`)
         setSelected([])
       } else if (action.type === 'bulk-status') {
         await apiRequest('/users/manage.php', { method: 'PUT', body: { action: 'bulk_status', status: action.status, ids: selected } })
@@ -524,6 +543,10 @@ function DataUser() {
             <ButtonUni type="button" onClick={() => setShowPermissions(!showPermissions)} className="h-10 rounded-lg border border-line bg-primary px-4 text-sm text-th-grey hover:bg-page">
               <i className="fi fi-rr-lock mr-2" aria-hidden="true" />
               {showPermissions ? 'Tutup Hak Akses' : 'Hak Akses Role'}
+            </ButtonUni>
+            <ButtonUni type="button" onClick={() => setImportOpen(true)} className="h-10 rounded-lg border border-line bg-primary px-4 text-sm text-th-grey hover:bg-page">
+              <i className="fi fi-rr-file-import mr-2" aria-hidden="true" />
+              Import Santri
             </ButtonUni>
             <ButtonUni type="button" onClick={openCreate} className="h-10 shrink-0 rounded-lg bg-th-grey px-4 text-sm text-primary">
               + Tambah {isSuperAdmin ? 'User' : 'Santri'}
@@ -569,12 +592,33 @@ function DataUser() {
       {error && <p role="alert" className="rounded-lg bg-th-rose/20 px-3 py-2 text-xs text-th-rose-darker">{error}</p>}
       {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-xs text-ink">{notice}</p>}
 
+      {resetRequests.length > 0 && (
+        <section aria-label="Permintaan reset password" className="flex flex-col gap-2 rounded-2xl border border-th-yellow bg-th-yellow/20 p-4">
+          <p className="text-sm font-semibold">
+            <i className="fi fi-rr-key mr-2" aria-hidden="true" />
+            {resetRequests.length} permintaan reset password
+          </p>
+          {resetRequests.map((u) => (
+            <div key={u.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-primary px-3 py-2 text-sm">
+              <span className="font-medium">{u.nama_lengkap}</span>
+              <span className="text-xs text-th-grey">@{u.username}{u.kelas ? ` · Kelas ${u.kelas}` : ''} · diminta {formatDate(u.reset_requested_at)}</span>
+              <span className="flex-1" />
+              {canEdit(u) && (
+                <button type="button" onClick={() => { setResetTarget(u); setResetPassword(randomPassword()) }} className="cursor-pointer rounded-lg bg-th-grey px-3 py-1.5 text-xs text-primary">Reset password</button>
+              )}
+              <button type="button" onClick={() => handleDismissRequest(u)} className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs text-th-grey hover:bg-page">Abaikan</button>
+            </div>
+          ))}
+        </section>
+      )}
+
       {isSuperAdmin && selected.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-primary px-4 py-2 text-sm">
           <span className="font-medium">{selected.length} user dipilih</span>
           <span className="flex-1" />
           <button type="button" onClick={() => setConfirm({ type: 'bulk-status', status: 'active', title: 'Aktifkan user?', message: `${selected.length} user akan diaktifkan.`, label: 'Ya, Aktifkan' })} className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-page">Aktifkan</button>
           <button type="button" onClick={() => setConfirm({ type: 'bulk-status', status: 'suspended', title: 'Suspend user?', message: `${selected.length} user tidak akan bisa login sampai diaktifkan kembali.`, label: 'Ya, Suspend' })} className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-page">Suspend</button>
+          <button type="button" onClick={() => setConfirm({ type: 'bulk-password', title: 'Wajibkan ganti password?', message: `${selected.length} user harus membuat password baru saat login berikutnya.`, label: 'Ya, Wajibkan' })} className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-page">Wajib ganti password</button>
           <button type="button" onClick={() => setConfirm({ type: 'bulk-delete', title: 'Hapus user?', message: `${selected.length} user akan dihapus dan tidak bisa dikembalikan.`, label: 'Ya, Hapus' })} className="cursor-pointer rounded-lg border border-th-rose px-3 py-1.5 text-xs text-th-rose-darker hover:bg-page">Hapus</button>
           <button type="button" onClick={() => setSelected([])} className="cursor-pointer px-2 text-xs text-th-grey">Batal</button>
         </div>
@@ -612,7 +656,12 @@ function DataUser() {
                 <div className="flex min-w-0 items-center gap-3">
                   <img src={u.avatar || DEFAULT_AVATAR} alt="" onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = DEFAULT_AVATAR }} className="size-9 shrink-0 rounded-lg object-cover" />
                   <div className="min-w-0">
-                    <p className="truncate font-medium">{u.nama_lengkap || '-'}{u.id === currentUser?.id && <span className="ml-1 text-xs text-th-grey">(Anda)</span>}</p>
+                    <p className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-medium">{u.nama_lengkap || '-'}</span>
+                      {u.id === currentUser?.id && <span className="text-xs text-th-grey">(Anda)</span>}
+                      {u.reset_requested_at && <span title="Meminta reset password" className="shrink-0 rounded-full bg-th-rose/25 px-1.5 text-[10px] text-th-rose-darker">minta reset</span>}
+                      {u.must_change_password && <span title="Wajib ganti password saat login" className="shrink-0 rounded-full bg-th-yellow/50 px-1.5 text-[10px] text-ink">pw sementara</span>}
+                    </p>
                     <p className="truncate text-xs text-th-grey" title={u.email || ''}>@{u.username}{u.email ? ` · ${u.email}` : ''}</p>
                   </div>
                 </div>
@@ -686,7 +735,7 @@ function DataUser() {
       {resetTarget && (
         <Modal title={`Reset password ${resetTarget.nama_lengkap}`} onClose={() => setResetTarget(null)}>
           <form onSubmit={handleResetPassword} className="flex flex-col gap-3">
-            <p className="text-xs text-th-grey">Berikan password baru ini kepada user, lalu minta mereka menggantinya setelah login.</p>
+            <p className="text-xs text-th-grey">Berikan password sementara ini kepada user. Saat login nanti, user akan diminta membuat password baru.</p>
             <div className="flex gap-2">
               <input type="text" aria-label="Password baru" required value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className={inputClass} />
               <button type="button" onClick={() => setResetPassword(randomPassword())} className="shrink-0 cursor-pointer rounded-lg border border-line px-3 text-xs text-th-grey hover:bg-page">Acak lagi</button>
@@ -697,6 +746,14 @@ function DataUser() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {importOpen && (
+        <ImportSantriDialog
+          classes={master.classes}
+          onClose={() => setImportOpen(false)}
+          onImported={(message) => { flash(message); fetchUsers() }}
+        />
       )}
 
       {confirm && (

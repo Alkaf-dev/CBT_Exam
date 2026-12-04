@@ -63,16 +63,16 @@ function handleMasterWrite(string $method): never
             case 'subject':
                 if ($method === 'DELETE') {
                     $pdo->prepare('UPDATE subjects SET deleted_at = NOW() WHERE id = ?')->execute([$id]);
-                    ok(null, 'Mata pelajaran dihapus.');
+                    masterOk(null, 'Mata pelajaran dihapus.');
                 }
                 $kode = $text('kode', 20);
                 $name = $text('name', 100);
                 if ($method === 'POST') {
                     $pdo->prepare('INSERT INTO subjects (kode, name) VALUES (?, ?)')->execute([$kode, $name]);
-                    ok(['id' => (int) $pdo->lastInsertId()], 'Mata pelajaran ditambahkan.');
+                    masterOk(['id' => (int) $pdo->lastInsertId()], 'Mata pelajaran ditambahkan.');
                 }
                 $pdo->prepare('UPDATE subjects SET kode = ?, name = ? WHERE id = ?')->execute([$kode, $name, $id]);
-                ok(null, 'Mata pelajaran diperbarui.');
+                masterOk(null, 'Mata pelajaran diperbarui.');
 
             case 'class':
                 if ($method === 'DELETE') {
@@ -82,16 +82,16 @@ function handleMasterWrite(string $method): never
                         fail('Kelas masih memiliki santri. Pindahkan santri terlebih dahulu.', 409);
                     }
                     $pdo->prepare('UPDATE classes SET deleted_at = NOW() WHERE id = ?')->execute([$id]);
-                    ok(null, 'Kelas dihapus.');
+                    masterOk(null, 'Kelas dihapus.');
                 }
                 $tingkat = $text('tingkat', 10);
                 $name = $text('name', 50);
                 if ($method === 'POST') {
                     $pdo->prepare('INSERT INTO classes (tingkat, name) VALUES (?, ?)')->execute([$tingkat, $name]);
-                    ok(['id' => (int) $pdo->lastInsertId()], 'Kelas ditambahkan.');
+                    masterOk(['id' => (int) $pdo->lastInsertId()], 'Kelas ditambahkan.');
                 }
                 $pdo->prepare('UPDATE classes SET tingkat = ?, name = ? WHERE id = ?')->execute([$tingkat, $name, $id]);
-                ok(null, 'Kelas diperbarui.');
+                masterOk(null, 'Kelas diperbarui.');
 
             case 'academic_year':
                 if ($method === 'DELETE') {
@@ -101,7 +101,7 @@ function handleMasterWrite(string $method): never
                         fail('Tahun ajaran masih memiliki semester. Hapus semesternya terlebih dahulu.', 409);
                     }
                     $pdo->prepare('DELETE FROM academic_years WHERE id = ?')->execute([$id]);
-                    ok(null, 'Tahun ajaran dihapus.');
+                    masterOk(null, 'Tahun ajaran dihapus.');
                 }
                 $name = $text('name', 20);
                 $active = (int) (bool) input('is_active', 0);
@@ -113,11 +113,11 @@ function handleMasterWrite(string $method): never
                     $pdo->prepare('INSERT INTO academic_years (name, is_active) VALUES (?, ?)')->execute([$name, $active]);
                     $newId = (int) $pdo->lastInsertId();
                     $pdo->commit();
-                    ok(['id' => $newId], 'Tahun ajaran ditambahkan.');
+                    masterOk(['id' => $newId], 'Tahun ajaran ditambahkan.');
                 }
                 $pdo->prepare('UPDATE academic_years SET name = ?, is_active = ? WHERE id = ?')->execute([$name, $active, $id]);
                 $pdo->commit();
-                ok(null, 'Tahun ajaran diperbarui.');
+                masterOk(null, 'Tahun ajaran diperbarui.');
 
             case 'semester':
                 if ($method === 'DELETE') {
@@ -127,7 +127,7 @@ function handleMasterWrite(string $method): never
                         fail('Semester masih dipakai oleh ujian.', 409);
                     }
                     $pdo->prepare('DELETE FROM semesters WHERE id = ?')->execute([$id]);
-                    ok(null, 'Semester dihapus.');
+                    masterOk(null, 'Semester dihapus.');
                 }
                 $yearId = (int) input('academic_year_id', 0);
                 $name = (string) input('name', '');
@@ -145,12 +145,12 @@ function handleMasterWrite(string $method): never
                         ->execute([$yearId, $semesterKe, $name, $active]);
                     $newId = (int) $pdo->lastInsertId();
                     $pdo->commit();
-                    ok(['id' => $newId], 'Semester ditambahkan.');
+                    masterOk(['id' => $newId], 'Semester ditambahkan.');
                 }
                 $pdo->prepare('UPDATE semesters SET academic_year_id = ?, semester_ke = ?, name = ?, is_active = ? WHERE id = ?')
                     ->execute([$yearId, $semesterKe, $name, $active, $id]);
                 $pdo->commit();
-                ok(null, 'Semester diperbarui.');
+                masterOk(null, 'Semester diperbarui.');
         }
     } catch (PDOException $e) {
         if ($pdo->inTransaction()) {
@@ -163,5 +163,15 @@ function handleMasterWrite(string $method): never
     }
 
     fail('type tidak valid.', 400);
+}
+
+function masterOk(mixed $data, string $message): never
+{
+    $labels = ['subject' => 'mapel', 'class' => 'kelas', 'academic_year' => 'tahun ajaran', 'semester' => 'semester'];
+    $type = (string) input('type', '');
+    $name = trim((string) input('name', ''));
+    $id = (int) input('id', 0) ?: (int) (is_array($data) ? ($data['id'] ?? 0) : 0);
+    auditLog('master_change', $message . ' (' . ($labels[$type] ?? $type) . ($name !== '' ? ": $name" : '') . ')', $type, $id ?: null);
+    ok($data, $message);
 }
 

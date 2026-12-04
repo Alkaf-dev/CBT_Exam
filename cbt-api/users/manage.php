@@ -34,7 +34,8 @@ if ($method === 'GET') {
         $params = ['guru'];
     } else {
         $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar,
-                       u.last_login_at, u.last_active_at, u.created_at,
+                       u.last_login_at, u.last_active_at, u.created_at, u.must_change_password,
+                       (SELECT MAX(pr.created_at) FROM password_reset_requests pr WHERE pr.user_id = u.id AND pr.status = \'pending\') AS reset_requested_at,
                        s.id AS student_id, s.nis, s.nisn, s.class_id, c.name AS kelas, c.tingkat,
                        t.id AS teacher_id, t.nip
                 FROM users u
@@ -95,6 +96,8 @@ if ($method === 'GET') {
             $item['last_login_at'] = $r['last_login_at'];
             $item['created_at'] = $r['created_at'];
             $item['is_online'] = $lastActive !== false && (time() - $lastActive) <= 90;
+            $item['must_change_password'] = (int) $r['must_change_password'] === 1;
+            $item['reset_requested_at'] = $r['reset_requested_at'];
         }
         $out[] = $item;
     }
@@ -154,8 +157,8 @@ if ($method === 'POST') {
 
     db()->beginTransaction();
     try {
-        $ins = db()->prepare('INSERT INTO users (username, email, password_hash, role, nama_lengkap, nama_panggilan, status)
-                              VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $ins = db()->prepare('INSERT INTO users (username, email, password_hash, role, nama_lengkap, nama_panggilan, status, must_change_password)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, 1)');
         $ins->execute([
             $username,
             $email,
@@ -193,6 +196,7 @@ if ($method === 'POST') {
         }
 
         db()->commit();
+        auditLog('user_create', "Menambah $role $namaLengkap (@$username)", 'user', $userId);
         ok(['id' => $userId], 'User berhasil dibuat.');
     } catch (Throwable $e) {
         db()->rollBack();
@@ -217,7 +221,22 @@ if ($method === 'PUT' || $method === 'PATCH') {
         $ph = implode(',', array_fill(0, count($ids), '?'));
         db()->prepare("UPDATE users SET status = ?, updated_at = NOW() WHERE id IN ($ph) AND deleted_at IS NULL")
             ->execute(array_merge([$status], $ids));
+        auditLog('user_bulk_status', ($status === 'suspended' ? 'Suspend' : 'Aktifkan') . ' ' . count($ids) . ' user (ID: ' . implode(', ', $ids) . ')', 'user');
         ok(['count' => count($ids)], count($ids) . ' user diperbarui.');
+    }
+
+    if ((string) input('action', '') === 'require_password_change') {
+        if (!$isSuperAdmin) {
+            fail('Hanya Super Admin yang dapat melakukan aksi ini.', 403);
+        }
+        $ids = array_values(array_filter(array_map('intval', (array) input('ids', [])), fn($v) => $v > 0 && $v !== (int) $user['id']));
+        if (empty($ids)) {
+            fail('Daftar user wajib diisi.');
+        }
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        db()->prepare("UPDATE users SET must_change_password = 1, updated_at = NOW() WHERE id IN ($ph) AND deleted_at IS NULL")->execute($ids);
+        auditLog('user_require_password_change', 'Mewajibkan ganti password untuk ' . count($ids) . ' user', 'user');
+        ok(['count' => count($ids)], count($ids) . ' user wajib ganti password saat login berikutnya.');
     }
 
     $id = (int) input('id', 0);
@@ -270,7 +289,15 @@ if ($method === 'PUT' || $method === 'PATCH') {
             fail('Forbidden', 403);
         }
         db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ? AND role = 'santri'")->execute([$id]);
+        auditLog('user_unsuspend', 'Mengaktifkan kembali ' . userLabel($id), 'user', $id);
         ok(null, 'Santri diaktifkan kembali.');
+    }
+
+    if ($action === 'dismiss_reset_request') {
+        db()->prepare("UPDATE password_reset_requests SET status = 'rejected', handled_by = ?, handled_at = NOW() WHERE user_id = ? AND status = 'pending'")
+            ->execute([(int) $user['id'], $id]);
+        auditLog('password_reset_dismiss', 'Mengabaikan permintaan reset password ' . userLabel($id), 'user', $id);
+        ok(null, 'Permintaan reset diabaikan.');
     }
 
     $fields = [];
@@ -294,9 +321,14 @@ if ($method === 'PUT' || $method === 'PATCH') {
         }
     }
     $pw = input('password');
-    if (is_string($pw) && $pw !== '') {
+    $passwordReset = is_string($pw) && $pw !== '';
+    if ($passwordReset) {
         $fields[] = 'password_hash = ?';
         $values[] = password_hash($pw, PASSWORD_BCRYPT);
+        if ($id !== (int) $user['id']) {
+            // Password dari admin hanya sementara: user wajib menggantinya saat login
+            $fields[] = 'must_change_password = 1';
+        }
     }
     if (in_array((string) input('status', ''), ['active', 'suspended'], true)) {
         if ($id === (int) $user['id'] && (string) input('status') === 'suspended') {
@@ -364,9 +396,31 @@ if ($method === 'PUT' || $method === 'PATCH') {
         }
     }
 
+    $beforeStmt = db()->prepare('SELECT role, status FROM users WHERE id = ? LIMIT 1');
+    $beforeStmt->execute([$id]);
+    $before = $beforeStmt->fetch() ?: [];
+
     if (!empty($fields)) {
         $values[] = $id;
         db()->prepare('UPDATE users SET ' . implode(', ', $fields) . ', updated_at = NOW() WHERE id = ?')->execute($values);
+    }
+
+    $label = userLabel($id);
+    if ($passwordReset) {
+        db()->prepare("UPDATE password_reset_requests SET status = 'done', handled_by = ?, handled_at = NOW() WHERE user_id = ? AND status = 'pending'")
+            ->execute([(int) $user['id'], $id]);
+        auditLog('password_reset', "Mereset password $label", 'user', $id);
+    }
+    if (isset($newRole) && $newRole !== null && ($before['role'] ?? null) !== null && $newRole !== ($oldRole ?? $newRole)) {
+        auditLog('user_role_change', "Mengubah role $label dari " . ($oldRole ?? '?') . " menjadi $newRole", 'user', $id);
+    }
+    $newStatus = (string) input('status', '');
+    if (in_array($newStatus, ['active', 'suspended'], true) && $newStatus !== ($before['status'] ?? $newStatus)) {
+        auditLog('user_status', ($newStatus === 'suspended' ? 'Suspend ' : 'Aktifkan ') . $label, 'user', $id);
+    }
+    $changed = array_filter(['nama_lengkap', 'nama_panggilan', 'email', 'nis', 'nisn', 'class_id', 'nip', 'subject_ids'], fn($f) => input($f) !== null);
+    if (!empty($changed)) {
+        auditLog('user_update', "Mengubah data $label (" . implode(', ', $changed) . ')', 'user', $id);
     }
 
     if (input('class_id') !== null) {
@@ -415,6 +469,7 @@ if ($method === 'DELETE') {
         }
         $ph = implode(',', array_fill(0, count($ids), '?'));
         db()->prepare("UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id IN ($ph)")->execute($ids);
+        auditLog('user_bulk_delete', 'Menghapus ' . count($ids) . ' user (ID: ' . implode(', ', $ids) . ')', 'user');
         ok(['count' => count($ids)], count($ids) . ' user dihapus.');
     }
 
@@ -425,7 +480,9 @@ if ($method === 'DELETE') {
     if ($id === (int) $user['id']) {
         fail('Tidak dapat menghapus akun sendiri.', 400);
     }
+    $label = userLabel($id);
     db()->prepare('UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?')->execute([$id]);
+    auditLog('user_delete', "Menghapus $label", 'user', $id);
     ok(null, 'User dihapus.');
 }
 

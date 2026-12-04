@@ -31,6 +31,10 @@ function Auth() {
       return
     }
 
+    if (result.mustChangePassword) {
+      transitionNavigate('/change-password')
+      return
+    }
     const isAdminOrGuru = ['super_admin', 'guru'].includes(result.role)
     transitionNavigate(isAdminOrGuru ? '/admin' : '/')
   }
@@ -42,11 +46,11 @@ function Auth() {
         <h1 className="mb-10 text-center text-4xl font-semibold">Welcome back!</h1>
 
         <label className="mb-4 flex flex-col gap-2 font-medium">
-          Email Address
+          Email / Username
           <input
-            type="email"
-            autoComplete="email"
-            placeholder="admin@abudzar.sch.id"
+            type="text"
+            autoComplete="username"
+            placeholder="admin@abudzar.sch.id atau username"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             required
@@ -57,8 +61,8 @@ function Auth() {
         <label className="relative mb-10 flex flex-col gap-2 font-medium">
           <span className="flex items-center justify-between">
             Password
-            <Link to="/change-password" className="text-th-grey underline">
-              Forgot Password?
+            <Link to="/lupa-password" className="text-th-grey underline">
+              Lupa password?
             </Link>
           </span>
           <input

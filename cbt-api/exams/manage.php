@@ -123,6 +123,7 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
             }
 
             db()->commit();
+            auditLog('exam_create', 'Membuat ujian "' . (string) input('judul', '') . '"', 'exam', $examId);
             ok(['id' => $examId], 'Ujian berhasil dibuat.');
         } catch (Throwable $e) {
             db()->rollBack();
@@ -186,6 +187,7 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
         }
 
         db()->commit();
+        auditLog('exam_update', 'Mengubah ujian #' . $id . (input('status') !== null ? ' (status: ' . (string) input('status') . ')' : ''), 'exam', $id);
         ok(['id' => $id], 'Ujian diperbarui.');
     } catch (Throwable $e) {
         db()->rollBack();
@@ -200,6 +202,7 @@ if ($method === 'DELETE') {
         fail('id wajib diisi.');
     }
     db()->prepare('UPDATE exams SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?')->execute([$id]);
+    auditLog('exam_delete', 'Menghapus ujian #' . $id, 'exam', (int) $id);
     ok(null, 'Ujian dihapus.');
 }
 

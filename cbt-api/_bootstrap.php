@@ -92,6 +92,7 @@ function db(): PDO
         ]);
         // Samakan zona waktu MySQL dengan PHP agar NOW() dan time() konsisten
         $pdo->exec("SET time_zone = '" . date('P') . "'");
+        ensureSchema($pdo, $name);
     } catch (PDOException $e) {
         http_response_code(500);
         error_log('CBT DB connect error: ' . $e->getMessage());
@@ -184,6 +185,10 @@ function requireAuth(): array
     if ($user['status'] === 'suspended') {
         fail('Akun Anda sedang disuspend.', 403, ['suspended' => true]);
     }
+    // Akun yang wajib ganti password hanya boleh memakai endpoint akun (me, ganti password, logout)
+    if ((int) ($user['must_change_password'] ?? 0) === 1 && !defined('ALLOW_PENDING_PASSWORD_CHANGE')) {
+        fail('Anda wajib mengganti password terlebih dahulu.', 403, ['must_change_password' => true]);
+    }
     return $user;
 }
 
@@ -208,6 +213,7 @@ function publicUser(array $user): array
         'nama_panggilan' => $user['nama_panggilan'],
         'avatar' => $user['avatar'],
         'last_login_at' => $user['last_login_at'] ?? null,
+        'must_change_password' => (int) ($user['must_change_password'] ?? 0) === 1,
         'created_at' => $user['created_at'] ?? null,
     ];
 }
@@ -427,3 +433,82 @@ function loginThrottleReset(string $identifier): void
 {
     @unlink(loginThrottleFile($identifier));
 }
+
+// ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
+
+const SCHEMA_VERSION = 2;
+
+function ensureSchema(PDO $pdo, string $dbName): void
+{
+    $marker = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'cbt_schema_' . SCHEMA_VERSION . '_' . hash('sha256', $dbName . '|' . __DIR__) . '.ok';
+    if (is_file($marker)) {
+        return;
+    }
+
+    $hasColumn = function (string $table, string $column) use ($pdo): bool {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+        $stmt->execute([$table, $column]);
+        return (int) $stmt->fetchColumn() > 0;
+    };
+
+    try {
+        if (!$hasColumn('users', 'must_change_password')) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0 AFTER status');
+        }
+        $pdo->exec('CREATE TABLE IF NOT EXISTS password_reset_requests (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT UNSIGNED NOT NULL,
+            status ENUM(\'pending\',\'done\',\'rejected\') NOT NULL DEFAULT \'pending\',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            handled_by BIGINT UNSIGNED NULL,
+            handled_at DATETIME NULL,
+            KEY idx_prr_status (status),
+            KEY idx_prr_user (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS audit_logs (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT UNSIGNED NULL,
+            action VARCHAR(50) NOT NULL,
+            target_type VARCHAR(30) NULL,
+            target_id BIGINT UNSIGNED NULL,
+            description VARCHAR(500) NULL,
+            ip VARCHAR(45) NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_audit_created (created_at),
+            KEY idx_audit_user (user_id),
+            KEY idx_audit_action (action)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        @file_put_contents($marker, date('c'));
+    } catch (PDOException $e) {
+        error_log('CBT schema migration error: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Catat aktivitas penting ke audit_logs. Tidak pernah menggagalkan request.
+ */
+function auditLog(string $action, string $description, ?string $targetType = null, ?int $targetId = null, ?int $actorId = null): void
+{
+    try {
+        db()->prepare('INSERT INTO audit_logs (user_id, action, target_type, target_id, description, ip) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([
+                $actorId ?? currentUserId(),
+                $action,
+                $targetType,
+                $targetId,
+                mb_substr($description, 0, 500),
+                substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45),
+            ]);
+    } catch (Throwable $e) {
+        error_log('CBT audit log error: ' . $e->getMessage());
+    }
+}
+
+function userLabel(int $userId): string
+{
+    $stmt = db()->prepare('SELECT nama_lengkap, username FROM users WHERE id = ? LIMIT 1');
+    $stmt->execute([$userId]);
+    $u = $stmt->fetch();
+    return $u ? ($u['nama_lengkap'] . ' (@' . $u['username'] . ')') : ('user #' . $userId);
+}
+

@@ -150,6 +150,7 @@ function DataSiswa({ mode = 'overview' }) {
   const [guruList, setGuruList] = useState([])
   const [classes, setClasses] = useState([])
   const [subjects, setSubjects] = useState([])
+  const [rawResults, setRawResults] = useState([])
 
   const [search, setSearch] = useState('')
   const [kelasFilter, setKelasFilter] = useState('Semua')
@@ -206,6 +207,7 @@ function DataSiswa({ mode = 'overview' }) {
     }))
 
     setSiswaList(mappedSiswa)
+    setRawResults(resResults.data || [])
     setClasses(resMaster.data?.classes || [])
     setSubjects(resMaster.data?.subjects || [])
     if (resGuru) setGuruList(resGuru.data || [])
@@ -342,28 +344,65 @@ function DataSiswa({ mode = 'overview' }) {
     )
   }
 
-  const exportScores = () => {
+  const [exporting, setExporting] = useState(false)
+
+  // Export ke Excel: sheet "Rekap" (santri x mapel) + sheet "Detail" (semua hasil ujian)
+  const exportScores = async () => {
     const selectedStudents = filteredSiswa.filter((item) =>
       selectedStudentIds.includes(item.id || item.nis)
     )
     const exportSiswa = selectedStudents.length > 0 ? selectedStudents : filteredSiswa
-    const csvRows = [
-      ['Full name', 'Kelas', ...displayedMapelNilai],
-      ...exportSiswa.map((item) => {
+    setExporting(true)
+    try {
+      const XLSX = await import('xlsx')
+      const rekap = exportSiswa.map((item) => {
         const nama = typeof item.nama === 'object' ? item.nama.lengkap : item.nama
-        return [nama, item.kelas, ...displayedMapelNilai.map((mapel) => item.nilai?.[mapel] ?? '-')]
-      }),
-    ]
-    const csv = csvRows
-      .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
-      .join('\n')
-    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'daftar-nilai.csv'
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+        const row = { 'Nama Lengkap': nama, NIS: item.nis || '', Kelas: item.kelas }
+        const nilaiAngka = []
+        displayedMapelNilai.forEach((mapel) => {
+          const v = item.nilai?.[mapel]
+          row[mapel] = v ?? ''
+          if (typeof v === 'number') nilaiAngka.push(v)
+        })
+        row['Rata-rata'] = nilaiAngka.length ? Math.round((nilaiAngka.reduce((a, b) => a + b, 0) / nilaiAngka.length) * 100) / 100 : ''
+        return row
+      })
+
+      const nisSet = new Set(exportSiswa.map((s) => s.nis))
+      const detail = rawResults
+        .filter((r) => nisSet.has(r.nis))
+        .map((r) => ({
+          'Nama Lengkap': r.nama_santri,
+          NIS: r.nis || '',
+          Kelas: r.kelas || '',
+          Ujian: r.judul,
+          Mapel: r.mapel || '',
+          Tipe: r.tipe || '',
+          Semester: r.semester || '',
+          Tanggal: r.tanggal || '',
+          Nilai: Number(r.nilai),
+          KKM: Number(r.kkm),
+          Keterangan: Number(r.nilai) >= Number(r.kkm) ? 'Tuntas' : 'Remedial',
+          Benar: r.jumlah_benar,
+          Salah: r.jumlah_salah,
+          Kosong: r.jumlah_kosong,
+          'Waktu Kirim': r.submitted_at || '',
+        }))
+
+      const wb = XLSX.utils.book_new()
+      const wsRekap = XLSX.utils.json_to_sheet(rekap)
+      wsRekap['!cols'] = [{ wch: 32 }, { wch: 16 }, { wch: 10 }, ...displayedMapelNilai.map(() => ({ wch: 12 })), { wch: 10 }]
+      XLSX.utils.book_append_sheet(wb, wsRekap, 'Rekap')
+      const wsDetail = XLSX.utils.json_to_sheet(detail.length ? detail : [{ Keterangan: 'Belum ada hasil ujian' }])
+      wsDetail['!cols'] = [{ wch: 32 }, { wch: 16 }, { wch: 10 }, { wch: 30 }, { wch: 18 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 20 }]
+      XLSX.utils.book_append_sheet(wb, wsDetail, 'Detail')
+      const tanggal = new Date().toISOString().slice(0, 10)
+      XLSX.writeFile(wb, `daftar-nilai-${tanggal}.xlsx`)
+    } finally {
+      setExporting(false)
+    }
   }
+
 
   const filteredGuru = guruList.filter((g) => {
     const q = search.trim().toLowerCase()
@@ -539,10 +578,11 @@ function DataSiswa({ mode = 'overview' }) {
                 <ButtonUni
                   type="button"
                   onClick={exportScores}
+                  disabled={exporting}
                   className="gap-2 border border-th-blue-dark py-2.5 text-xs font-bold"
                 >
                   <i className="fi fi-rr-file-export" aria-hidden="true" />
-                  Export to Excel
+                  {exporting ? 'Menyiapkan...' : 'Export ke Excel'}
                 </ButtonUni>
               </div>
               <div className="w-full overflow-x-auto rounded-2xl">

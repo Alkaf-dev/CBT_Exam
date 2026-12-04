@@ -195,6 +195,7 @@ if ($method === 'POST') {
         }
 
         db()->commit();
+        auditLog('questions_save', 'Menyimpan ' . count($questions) . ' soal untuk ujian #' . $examId, 'exam', $examId);
         ok(null, 'Soal berhasil disimpan.');
     } catch (Throwable $e) {
         db()->rollBack();
@@ -223,6 +224,7 @@ if ($method === 'DELETE') {
         db()->rollBack();
         fail('Gagal menghapus soal.', 500);
     }
+    auditLog('question_delete', 'Menghapus soal', 'question');
     ok(null, 'Soal dihapus.');
 }
 

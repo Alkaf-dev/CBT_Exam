@@ -28,6 +28,7 @@ function mapBackendUserToFrontend(user, profile = null) {
     student_id: profile?.student_id || null,
     teacher_id: profile?.teacher_id || null,
     total_violations: Number(profile?.total_violations || 0),
+    mustChangePassword: Boolean(user.must_change_password),
   }
 }
 export const useCBTStore = create((set) => ({
@@ -78,7 +79,7 @@ export const useCBTStore = create((set) => ({
       const mapped = mapBackendUserToFrontend(meRes.data?.user || res.data?.user, meRes.data?.profile)
 
       set({ userData: mapped, isAuthenticated: true, isAuthChecking: false })
-      return { success: true, role: mapped.role }
+      return { success: true, role: mapped.role, mustChangePassword: mapped.mustChangePassword }
     } catch (err) {
       return {
         success: false,
@@ -102,7 +103,11 @@ export const useCBTStore = create((set) => ({
         method: 'POST',
         body: { old_password: currentPassword, new_password: newPassword },
       })
-      return { success: true, message: res.message || 'Password berhasil diubah.' }
+      // Muat ulang profil agar status "wajib ganti password" ikut diperbarui
+      const meRes = await apiRequest('/auth/me.php')
+      const mapped = mapBackendUserToFrontend(meRes.data?.user, meRes.data?.profile)
+      set({ userData: mapped, isAuthenticated: true, isAuthChecking: false })
+      return { success: true, role: mapped?.role, message: res.message || 'Password berhasil diubah.' }
     } catch (err) {
       return { success: false, message: err.message || 'Gagal mengubah password.' }
     }

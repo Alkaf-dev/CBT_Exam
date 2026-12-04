@@ -252,6 +252,7 @@ if ($method === 'PUT' || $method === 'PATCH' || $method === 'POST') {
         fail('Gagal menyimpan nilai: ' . $e->getMessage(), 500);
     }
 
+    auditLog('grade_update', 'Mengoreksi nilai sesi #' . $sessionId, 'session', $sessionId);
     ok(null, 'Nilai diperbarui.');
 }
 

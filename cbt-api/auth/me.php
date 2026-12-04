@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+define('ALLOW_PENDING_PASSWORD_CHANGE', true);
 require __DIR__ . '/../_bootstrap.php';
 
 method('GET');

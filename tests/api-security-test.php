@@ -223,6 +223,62 @@ try {
     $deleted = $pdo->query("SELECT deleted_at FROM users WHERE id = $tmpUser")->fetchColumn();
     check('Super admin bisa hapus massal', $st === 200 && $deleted !== null, "status $st");
 
+    echo PHP_EOL . "Wajib ganti password" . PHP_EOL;
+    $weakUser = $mkUser('lemah', 'santri');
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([password_hash('123', PASSWORD_BCRYPT), $weakUser]);
+    $w = [];
+    [$st, $res] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_lemah", 'password' => '123'], $w);
+    check('Login password lemah ditandai wajib ganti', $st === 200 && ($res['data']['user']['must_change_password'] ?? false) === true, "status $st");
+    [$st, $res] = http('GET', "$base/exams/manage.php", null, $w);
+    check('Endpoint lain diblokir sebelum ganti password', $st === 403 && ($res['data']['must_change_password'] ?? false) === true, "status $st");
+    [$st] = http('GET', "$base/auth/me.php", null, $w);
+    check('Profil (me) tetap bisa dibuka', $st === 200, "status $st");
+    [$st] = http('POST', "$base/auth/change_password.php", ['old_password' => '123', 'new_password' => '123'], $w);
+    check('Password baru yang sama ditolak', $st === 400, "status $st");
+    [$st] = http('POST', "$base/auth/change_password.php", ['old_password' => '123', 'new_password' => 'BaruSekali9'], $w);
+    [$st2] = http('GET', "$base/exams/manage.php", null, $w);
+    check('Setelah ganti password, akses kembali normal', $st === 200 && $st2 === 200, "status $st / $st2");
+
+    echo PHP_EOL . "Lupa password" . PHP_EOL;
+    $f = [];
+    [$st, $res] = http('POST', "$base/auth/forgot_password.php", ['identifier' => "{$tag}_santri"], $f);
+    [$st2, $res2] = http('POST', "$base/auth/forgot_password.php", ['identifier' => "{$tag}_tidakada"], $f);
+    check('Permintaan reset diterima (pesan sama untuk akun tak terdaftar)', $st === 200 && $st2 === 200 && $res['message'] === $res2['message'], "status $st / $st2");
+    [, $res] = http('GET', "$base/users/manage.php", null, $a);
+    $row = current(array_filter($res['data'] ?? [], fn($r) => (int) $r['id'] === $santriUser)) ?: [];
+    check('Admin melihat permintaan reset', !empty($row['reset_requested_at']));
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $santriUser, 'password' => 'Sementara1'], $a);
+    $after = $pdo->query("SELECT u.must_change_password, (SELECT COUNT(*) FROM password_reset_requests WHERE user_id = u.id AND status = 'pending') AS pending FROM users u WHERE u.id = $santriUser")->fetch();
+    check('Reset oleh admin: wajib ganti & permintaan selesai', $st === 200 && (int) $after['must_change_password'] === 1 && (int) $after['pending'] === 0, "status $st");
+    $pdo->prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?')->execute([$hash, $santriUser]);
+
+    echo PHP_EOL . "Import santri" . PHP_EOL;
+    $importRows = [
+        ['nama_lengkap' => "Impor Satu $tag", 'nis' => "{$tag}_i1", 'kelas' => "$tag-A"],
+        ['nama_lengkap' => "Impor Dua $tag", 'nis' => "{$tag}_i2", 'email' => "{$tag}_i2@test.local", 'kelas' => "Kelas $tag-B"],
+        ['nama_lengkap' => '', 'nis' => "{$tag}_i3"],
+        ['nama_lengkap' => 'Kelas Salah', 'nis' => "{$tag}_i4", 'kelas' => 'Tidak Ada'],
+        ['nama_lengkap' => 'NIS Ganda', 'nis' => "{$tag}_nis2"],
+    ];
+    [$st, $res] = http('POST', "$base/users/import.php", ['rows' => $importRows, 'dry_run' => true], $g);
+    $cnt = (int) $pdo->query("SELECT COUNT(*) FROM students s JOIN users u ON u.id = s.user_id WHERE u.nama_lengkap LIKE 'Impor % {$tag}'")->fetchColumn();
+    check('Cek dulu (dry run): 2 valid, 3 error, belum tersimpan', $st === 200 && ($res['data']['summary']['valid'] ?? 0) === 2 && ($res['data']['summary']['error'] ?? 0) === 3 && $cnt === 0, "status $st");
+    [$st, $res] = http('POST', "$base/users/import.php", ['rows' => $importRows], $g);
+    $imported = $pdo->query("SELECT u.id, u.must_change_password, s.class_id FROM students s JOIN users u ON u.id = s.user_id WHERE u.nama_lengkap LIKE '%{$tag}' AND u.role = 'santri' AND s.nis <> '{$tag}_nis2' ORDER BY s.nis")->fetchAll();
+    foreach ($imported as $imp) {
+        $created['users'][] = (int) $imp['id'];
+    }
+    check('Impor menyimpan 2 santri dengan kelas & wajib ganti password', $st === 200 && count($imported) === 2 && (int) $imported[0]['class_id'] === $classA && (int) $imported[1]['class_id'] === $classB && (int) $imported[0]['must_change_password'] === 1, "status $st, jumlah " . count($imported));
+    [$st] = http('POST', "$base/users/import.php", ['rows' => $importRows, 'dry_run' => true], $s);
+    check('Santri tidak bisa impor', $st === 403, "status $st");
+
+    echo PHP_EOL . "Log aktivitas" . PHP_EOL;
+    [$st, $res] = http('GET', "$base/audit/list.php?q=" . urlencode($tag), null, $a);
+    $actions = array_column($res['data']['rows'] ?? [], 'action');
+    check('Aktivitas tercatat (impor, reset, master)', $st === 200 && in_array('user_import', $actions, true) && in_array('password_reset', $actions, true) && in_array('master_change', $actions, true), 'aksi: ' . implode(',', array_unique($actions)));
+    [$st] = http('GET', "$base/audit/list.php", null, $g);
+    check('Guru tidak bisa melihat log aktivitas', $st === 403, "status $st");
+
     echo PHP_EOL . "Lainnya" . PHP_EOL;
     [$st] = http('POST', "$base/auth/offline.php", null, $s);
     check('Endpoint offline tersedia', $st === 200, "status $st");
@@ -252,6 +308,8 @@ try {
     $pdo->exec("DELETE FROM exams WHERE id IN ($e)");
     $pdo->exec("DELETE FROM students WHERE user_id IN ($u)");
     $pdo->exec("DELETE FROM teachers WHERE user_id IN ($u)");
+    $pdo->exec("DELETE FROM password_reset_requests WHERE user_id IN ($u)");
+    $pdo->exec("DELETE FROM audit_logs WHERE user_id IN ($u) OR target_id IN ($u) AND target_type = 'user'");
     $pdo->exec("DELETE FROM users WHERE id IN ($u)");
     $pdo->exec('DELETE FROM classes WHERE id IN (' . $in($created['classes']) . ')');
     $pdo->exec('DELETE FROM subjects WHERE id IN (' . $in($created['subjects']) . ')');

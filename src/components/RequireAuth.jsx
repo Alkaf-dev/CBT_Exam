@@ -65,6 +65,11 @@ function RequireAuth() {
     return <Navigate to="/auth" replace state={{ from: location }} />
   }
 
+  // Password sementara/lemah: wajib diganti sebelum memakai aplikasi
+  if (userData?.mustChangePassword) {
+    return <Navigate to="/change-password" replace />
+  }
+
   if (userData?.status === 'suspended' && location.pathname !== '/suspended') {
     return <Navigate to="/suspended" replace />
   }

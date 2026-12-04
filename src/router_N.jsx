@@ -12,6 +12,7 @@ import Suspended from './pages/Suspended'
 import Testing from './components/atom/Testing'
 import Auth from './pages/Auth'
 import ChangePassword from './pages/ChangePassword'
+import ForgotPassword from './pages/ForgotPassword'
 
 // Halaman admin dimuat terpisah (lazy) agar santri tidak ikut mengunduh kodenya
 const lazyPage = (load, props = {}) => async () => {
@@ -47,6 +48,7 @@ export const router = createBrowserRouter([
               { path: 'daftar-nilai', lazy: lazyPage(() => import('./pages/admin/DataSiswa'), { mode: 'nilai' }) },
               { path: 'user', lazy: lazyPage(() => import('./pages/admin/DataUser')) },
               { path: 'data-master', lazy: lazyPage(() => import('./pages/admin/DataMaster')) },
+              { path: 'log-aktivitas', lazy: lazyPage(() => import('./pages/admin/AuditLog')) },
             ],
           },
           // Standalone / Fullscreen untuk pengerjaan ujian (tanpa sidebar)
@@ -58,6 +60,7 @@ export const router = createBrowserRouter([
       { path: '/suspended', element: <Suspended /> },
       { path: '/auth', element: <Auth /> },
       { path: '/change-password', element: <ChangePassword /> },
+      { path: '/lupa-password', element: <ForgotPassword /> },
       { path: '/izzam', element: <Testing /> },
     ],
   },

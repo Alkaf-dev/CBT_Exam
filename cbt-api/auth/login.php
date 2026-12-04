@@ -33,7 +33,17 @@ if ($user['status'] === 'suspended') {
 session_regenerate_id(true);
 $_SESSION['uid'] = (int) $user['id'];
 
+// Password lemah (mis. "123") wajib diganti sebelum aplikasi bisa dipakai
+if (strlen($password) < 6 && (int) ($user['must_change_password'] ?? 0) === 0) {
+    $user['must_change_password'] = 1;
+    db()->prepare('UPDATE users SET must_change_password = 1 WHERE id = ?')->execute([(int) $user['id']]);
+}
+
 $upd = db()->prepare('UPDATE users SET last_login_at = NOW(), last_active_at = NOW() WHERE id = ?');
 $upd->execute([(int) $user['id']]);
+
+if ($user['role'] !== 'santri') {
+    auditLog('login', 'Login ' . $user['nama_lengkap'] . ' (@' . $user['username'] . ')', 'user', (int) $user['id'], (int) $user['id']);
+}
 
 ok(['user' => publicUser($user), 'profile' => profileFor($user)], 'Login berhasil.');
