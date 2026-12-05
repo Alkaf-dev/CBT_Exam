@@ -161,9 +161,8 @@ export default function ExamSession() {
       // Tetap arahkan ke suspended meski koneksi terganggu
     }
 
-    if (document.fullscreenElement && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {})
-    }
+    // Notifikasi suspend ditampilkan TETAP dalam layar penuh (tidak keluar dulu)
+    sessionStorage.setItem('cbt_suspend_reason', description || '')
     transitionNavigate('/suspended')
   }
 
@@ -494,6 +493,9 @@ export default function ExamSession() {
       })
       clearLocalBackup()
       localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {})
+      }
       transitionNavigate(`/hasil?session_id=${sessionId}&animate=1`)
     } catch (err) {
       isSubmittingRef.current = false

@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import { Outlet, useNavigate, useLocation } from 'react-router'
+import { useCBTStore } from '../data/store/useCBTStore'
 import { motion } from 'framer-motion'
 
 const TransitionContext = createContext(() => {})
@@ -17,6 +18,18 @@ function TransitionGate({ children }) {
 
   const [overlayState, setOverlayState] = useState(null)
   const [targetPath, setTargetPath] = useState(null)
+  const role = useCBTStore((state) => state.userData?.role)
+
+  // Klik kanan (termasuk tap dua jari touchpad & tombol menu/Shift+F10) dimatikan
+  // untuk santri di semua halaman, serta di halaman ujian/hasil/suspend untuk siapa pun
+  const blockContextMenu =
+    role === 'santri' || isStandalone(location.pathname) || location.pathname.startsWith('/suspended')
+  useEffect(() => {
+    if (!blockContextMenu) return
+    const stop = (event) => event.preventDefault()
+    document.addEventListener('contextmenu', stop, { capture: true })
+    return () => document.removeEventListener('contextmenu', stop, { capture: true })
+  }, [blockContextMenu])
 
   const transitionNavigate = (path) => {
     if (overlayState) return // sedang transisi, abaikan klik

@@ -408,9 +408,8 @@ export function setSessionGuard(_0x3ae, _0x3af = {}) {
     })
     _0x1a2 = []
 
-    if (document['\x66\x75\x6c\x6c\x73\x63\x72\x65\x65\x6e\x45\x6c\x65\x6d\x65\x6e\x74'] && document['\x65\x78\x69\x74\x46\x75\x6c\x6c\x73\x63\x72\x65\x65\x6e']) {
-      document['\x65\x78\x69\x74\x46\x75\x6c\x6c\x73\x63\x72\x65\x65\x6e']().catch(() => {})
-    }
+    // Sengaja TIDAK keluar dari layar penuh di sini: notifikasi suspend tetap tampil
+    // dalam layar penuh. Halaman tujuan yang memutuskan kapan keluar.
     return !1
   }
 
