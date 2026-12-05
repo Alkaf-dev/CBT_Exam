@@ -530,7 +530,7 @@ function ExamStepper({ exam }) {
   )
 }
 
-function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor }) {
+function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete }) {
   const stage = stageOf(exam)
   const adaSoal = Number(exam.jumlah_soal) > 0
   const terjadwal = stage === 'berlangsung' && Number(exam.detik_menuju_mulai) > 0
@@ -594,6 +594,17 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor }) {
         {stage === 'draft' && adaSoal && canActivate && (
           <button type="button" onClick={() => onOpen(exam, 'pertanyaan')} className={secondaryClass}>
             <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Soal
+          </button>
+        )}
+        {onDelete && (
+          <button
+            type="button"
+            onClick={() => onDelete(exam)}
+            aria-label={`Hapus ujian ${exam.mapel || exam.judul}`}
+            title="Hapus ujian"
+            className="flex size-10 cursor-pointer items-center justify-center rounded-xl border border-line bg-primary text-th-grey hover:border-th-rose-dark hover:bg-th-rose/25 hover:text-th-rose-darker"
+          >
+            <i className="fi fi-rr-trash" aria-hidden="true" />
           </button>
         )}
         <button
@@ -689,6 +700,24 @@ function DaftarUjian() {
   const openExamEditor = (exam, tab = 'pertanyaan') => {
     transitionNavigate(`/admin/daftar-ujian/${exam.id}?tab=${tab}`)
   }
+  const deleteExam = async (exam) => {
+    const nama = [exam.mapel || exam.judul, exam.tipe, exam.kelas && `Kelas ${exam.kelas}`].filter(Boolean).join(' · ')
+    const peserta = Number(exam.jumlah_peserta) || 0
+    const pesan = peserta > 0
+      ? `Hapus ujian "${nama}"?
+
+Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan tampil lagi.`
+      : `Hapus ujian "${nama}"?`
+    if (!window.confirm(pesan)) return
+    try {
+      await apiRequest(`/exams/manage.php?id=${exam.id}`, { method: 'DELETE' })
+      setExams((prev) => prev.filter((e) => e.id !== exam.id))
+      setNotice(`Ujian "${nama}" dihapus.`)
+    } catch (err) {
+      setNotice(err?.message || 'Gagal menghapus ujian.')
+    }
+  }
+
   const openMonitor = (exam) => transitionNavigate(`/admin/pantau-ujian?exam=${exam.id}`)
 
   const createExam = async (payload, importedQuestions = []) => {
@@ -788,6 +817,7 @@ function DaftarUjian() {
                       onOpen={openExamEditor}
                       onActivate={setActivationTarget}
                       onMonitor={openMonitor}
+                      onDelete={isSuperAdmin ? deleteExam : undefined}
                     />
                   </li>
                 ))}
