@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
+import ImportSantriDialog from '../../components/ImportSantriDialog'
 import { ButtonUni } from '../../components/atom/Button'
 import { SearchBar } from '../../components/atom/SearchBar'
 import { SegmentedControl, SegmentedOption } from '../../components/atom/SegmentControl'
@@ -154,14 +156,28 @@ function DataSiswa({ mode = 'overview' }) {
   const [subjects, setSubjects] = useState([])
   const [rawResults, setRawResults] = useState([])
 
+  const [searchParams, setSearchParams] = useSearchParams()
   const [search, setSearch] = useState('')
   const [kelasFilter, setKelasFilter] = useState('Semua')
-  const [suspendedOnly, setSuspendedOnly] = useState(false)
+  // Tautan dari dashboard: ?status=suspended, ?tambah=1
+  const [suspendedOnly, setSuspendedOnly] = useState(() => searchParams.get('status') === 'suspended')
+  const [importOpen, setImportOpen] = useState(false)
+  const [notice, setNotice] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [selectedSiswa, setSelectedSiswa] = useState(null)
   const [detailPage, setDetailPage] = useState(null)
 
-  const [modalMode, setModalMode] = useState(null)
+  // Form tambah hanya untuk pengelola akun
+  const [modalMode, setModalMode] = useState(() =>
+    mode === 'overview' && isSuperAdmin && searchParams.get('tambah') ? 'santri' : null)
+
+  // Parameter tautan hanya dipakai sekali; hapus agar refresh/kembali tidak membuka form lagi
+  useEffect(() => {
+    if (searchParams.get('tambah') || searchParams.get('status')) {
+      setSearchParams({}, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [form, setForm] = useState({ nis: '', nama_lengkap: '', email: '', class_id: '', password: '' })
   const [formGuru, setFormGuru] = useState({ nip: '', nama_lengkap: '', email: '', password: '', subject_ids: [] })
   const [editingGuru, setEditingGuru] = useState(null)
@@ -433,7 +449,7 @@ function DataSiswa({ mode = 'overview' }) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="shrink-0 text-3xl font-bold font-title md:text-4xl">
-            {isNilaiPage ? 'Daftar Nilai' : roleTab === 'guru' ? 'Daftar Guru' : 'Daftar Siswa'}
+            {isNilaiPage ? 'Daftar Nilai' : roleTab === 'guru' ? 'Daftar Guru' : 'Daftar Santri'}
           </h1>
           {!isNilaiPage && isSuperAdmin && (
             <SegmentedControl value={roleTab} onChange={setRoleTab} className="w-auto">
@@ -442,7 +458,41 @@ function DataSiswa({ mode = 'overview' }) {
             </SegmentedControl>
           )}
         </div>
+        {!isNilaiPage && isSuperAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
+            {roleTab === 'santri' ? (
+              <>
+                <ButtonUni
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="h-10 gap-2 border border-th-blue-dark text-sm text-th-blue-darker"
+                >
+                  <i className="fi fi-rr-file-import" aria-hidden="true" />
+                  Impor dari Excel
+                </ButtonUni>
+                <ButtonUni
+                  type="button"
+                  onClick={() => setModalMode('santri')}
+                  className="h-10 gap-2 border border-line bg-primary text-sm text-th-grey"
+                >
+                  <i className="fi fi-rr-user-add" aria-hidden="true" />
+                  Tambah Santri
+                </ButtonUni>
+              </>
+            ) : (
+              <ButtonUni
+                type="button"
+                onClick={() => setModalMode('guru')}
+                className="h-10 gap-2 border border-line bg-primary text-sm text-th-grey"
+              >
+                <i className="fi fi-rr-user-add" aria-hidden="true" />
+                Tambah Guru
+              </ButtonUni>
+            )}
+          </div>
+        )}
       </div>
+      {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
 
       {isNilaiPage ? (
         <>
@@ -531,9 +581,9 @@ function DataSiswa({ mode = 'overview' }) {
                 aria-label="Filter kelas"
                 value={kelasFilter}
                 onChange={(event) => setKelasFilter(event.target.value)}
-                className="h-10 w-32 shrink-0 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey"
+                className="h-10 w-40 shrink-0 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey"
               >
-                <option value="Semua">Semua</option>
+                <option value="Semua">Semua Kelas</option>
                 {classes.map((c) => <option key={c.id} value={c.name}>Kelas {c.name}</option>)}
               </select>
               <label className="flex h-10 shrink-0 cursor-pointer items-center gap-2 px-2 text-xs text-th-grey">
@@ -543,20 +593,11 @@ function DataSiswa({ mode = 'overview' }) {
                   onChange={(event) => setSuspendedOnly(event.target.checked)}
                   className="size-4 accent-th-rose-dark"
                 />
-                Suspended
+                Hanya tersuspend ({siswaList.filter((s) => s.status === 'Suspended').length})
               </label>
             </>
           )}
 
-          {isSuperAdmin && roleTab === 'guru' && (
-            <ButtonUni
-              type="button"
-              onClick={() => setModalMode('guru')}
-              className="h-10 shrink-0 rounded-lg bg-th-grey px-4 text-sm text-primary"
-            >
-              + Guru
-            </ButtonUni>
-          )}
         </div>
       )}
     </header>
@@ -630,11 +671,11 @@ function DataSiswa({ mode = 'overview' }) {
             </>
           ) : (
             <>
-              <div className="grid min-w-[680px] grid-cols-[minmax(230px,1.3fr)_minmax(220px,1.3fr)_120px_48px] items-center gap-4 bg-th-offgrey/20 p-4 text-sm text-th-grey rounded-t-2xl">
-                <span>Full name</span>
-                <span>Email address</span>
+              <div className="grid min-w-[680px] grid-cols-[minmax(260px,2fr)_120px_120px_200px] items-center gap-4 bg-th-offgrey/20 p-4 text-sm text-th-grey rounded-t-2xl">
+                <span>Nama</span>
+                <span>NIS</span>
                 <span>Status</span>
-                <span className="text-right">Action</span>
+                <span className="text-right">Aksi</span>
               </div>
               {filteredSiswa.length > 0 ? filteredSiswa.map((item, index) => (
                 <SiswaListItem
@@ -685,6 +726,18 @@ function DataSiswa({ mode = 'overview' }) {
           )}
         </section>
       )}
+      {importOpen && (
+        <ImportSantriDialog
+          classes={classes}
+          onClose={() => setImportOpen(false)}
+          onImported={(message) => {
+            setNotice(message)
+            setTimeout(() => setNotice(''), 6000)
+            fetchData()
+          }}
+        />
+      )}
+
       <DeleteStudentDialog
         siswa={deleteTarget}
         onCancel={() => setDeleteTarget(null)}

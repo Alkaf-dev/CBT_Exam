@@ -134,7 +134,14 @@ export function ThemeLayout({ navLinks = studentNavigationLinks }) {
                   <span className="text-sm font-medium truncate" title={namaUser}>
                     {namaUser}
                   </span>
-                  <span className="text-xs text-th-grey whitespace-nowrap overflow-hidden">{kelasUser}</span>
+                  <span className="flex items-center gap-1 text-xs text-th-grey whitespace-nowrap overflow-hidden">
+                    {kelasUser}
+                    {userRoles.length > 1 && (
+                      <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-line px-1.5 text-[10px] text-th-grey">
+                        <i className="fi fi-rr-exchange text-[9px]" aria-hidden="true" />ganti role
+                      </span>
+                    )}
+                  </span>
                 </span>
               )}
             </button>
@@ -241,7 +248,21 @@ export function ThemeLayout({ navLinks = studentNavigationLinks }) {
                     {({ isActive }) => (
                       <>
                         <p className={`overflow-hidden whitespace-nowrap ${openSidebar ? '' : 'sr-only'}`}>{nav.title}</p>
-                        <i className={`fi ${isActive ? nav.activeIcon : nav.icon} text-base`} />
+                        <span className="relative flex items-center gap-2">
+                          {nav.badge && openSidebar && (
+                            <span
+                              title={`${nav.badge.value} ${nav.badge.label}`}
+                              className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-semibold leading-5 ${nav.badge.tone === 'info' ? 'bg-th-blue text-ink' : 'bg-th-rose-dark text-white'}`}
+                            >
+                              {nav.badge.value > 99 ? '99+' : nav.badge.value}
+                              <span className="sr-only"> {nav.badge.label}</span>
+                            </span>
+                          )}
+                          <i className={`fi ${isActive ? nav.activeIcon : nav.icon} text-base`} />
+                          {nav.badge && !openSidebar && (
+                            <span className={`absolute -right-1.5 -top-1 size-2.5 rounded-full ${nav.badge.tone === 'info' ? 'bg-th-blue-dark' : 'bg-th-rose-dark'}`} aria-label={`${nav.badge.value} ${nav.badge.label}`} />
+                          )}
+                        </span>
                       </>
                     )}
                   </NavigationList>

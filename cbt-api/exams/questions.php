@@ -127,6 +127,17 @@ if ($method === 'POST') {
 
     db()->beginTransaction();
     try {
+        // Menyimpan ulang soal = hapus & buat ulang seluruh soal beserta jawabannya.
+        // Kunci baris ujian (start.php memakai kunci yang sama) lalu tolak bila sudah ada peserta,
+        // agar jawaban santri tidak pernah ikut terhapus.
+        db()->prepare('SELECT id FROM exams WHERE id = ? FOR UPDATE')->execute([$examId]);
+        $adaSesi = db()->prepare('SELECT COUNT(*) FROM exam_sessions WHERE exam_id = ?');
+        $adaSesi->execute([$examId]);
+        if ((int) $adaSesi->fetchColumn() > 0) {
+            db()->rollBack();
+            fail('Soal tidak dapat diubah karena sudah ada santri yang mengerjakan ujian ini. Jawaban mereka akan hilang bila soal disimpan ulang.', 409);
+        }
+
         $oldIds = db()->prepare('SELECT id FROM questions WHERE exam_id = ?');
         $oldIds->execute([$examId]);
         $ids = $oldIds->fetchAll(PDO::FETCH_COLUMN);
@@ -200,7 +211,12 @@ if ($method === 'POST') {
         }
 
         db()->commit();
-        auditLog('questions_save', 'Menyimpan ' . count($questions) . ' soal untuk ujian #' . $examId, 'exam', $examId);
+        // Simpan otomatis bisa sering terjadi: catat paling banyak sekali per 10 menit per ujian & user
+        $recent = db()->prepare("SELECT COUNT(*) FROM audit_logs WHERE action = 'questions_save' AND user_id = ? AND target_id = ? AND created_at >= NOW() - INTERVAL 10 MINUTE");
+        $recent->execute([(int) $user['id'], $examId]);
+        if ((int) $recent->fetchColumn() === 0) {
+            auditLog('questions_save', 'Menyimpan ' . count($questions) . ' soal untuk ujian #' . $examId, 'exam', $examId);
+        }
         ok(null, 'Soal berhasil disimpan.');
     } catch (Throwable $e) {
         db()->rollBack();
@@ -221,7 +237,13 @@ if ($method === 'DELETE') {
     }
     $qe = db()->prepare('SELECT exam_id FROM questions WHERE id = ? LIMIT 1');
     $qe->execute([$id]);
-    requireExamAccess($user, (int) $qe->fetchColumn());
+    $qExamId = (int) $qe->fetchColumn();
+    requireExamAccess($user, $qExamId);
+    $adaSesi = db()->prepare('SELECT COUNT(*) FROM exam_sessions WHERE exam_id = ?');
+    $adaSesi->execute([$qExamId]);
+    if ((int) $adaSesi->fetchColumn() > 0) {
+        fail('Soal tidak dapat dihapus karena sudah ada santri yang mengerjakan ujian ini.', 409);
+    }
     db()->beginTransaction();
     try {
         db()->prepare('DELETE FROM question_options WHERE question_id = ?')->execute([$id]);

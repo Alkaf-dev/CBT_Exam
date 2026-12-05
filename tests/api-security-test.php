@@ -202,6 +202,29 @@ try {
     echo PHP_EOL . "Data master (super admin)" . PHP_EOL;
     $a = [];
     http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_admin", 'password' => $pw], $a);
+
+    echo PHP_EOL . "Dashboard & pemantauan" . PHP_EOL;
+    [$st, $res] = http('GET', "$base/admin/summary.php", null, $a);
+    check('Ringkasan dashboard untuk super admin', $st === 200 && array_key_exists('perlu_koreksi', $res['data'] ?? []) && ($res['data']['bisa_kelola_akun'] ?? false) === true, "status $st");
+    [$st, $res] = http('GET', "$base/admin/summary.php", null, $g);
+    check('Ringkasan guru tanpa data akun', $st === 200 && ($res['data']['bisa_kelola_akun'] ?? true) === false && ($res['data']['reset_password'] ?? -1) === 0, "status $st");
+    [$st] = http('GET', "$base/admin/summary.php", null, $s);
+    check('Santri tidak bisa melihat ringkasan dashboard', $st === 403, "status $st");
+    [$st, $res] = http('GET', "$base/exams/monitor.php?exam_id=$examOpen", null, $a);
+    $mon = array_values(array_filter($res['data']['santri'] ?? [], fn($r) => (int) $r['student_id'] === $studentId))[0] ?? [];
+    check('Pantau ujian menampilkan santri peserta & jumlah soal', $st === 200 && ($res['data']['total_soal'] ?? 0) === 2 && in_array($mon['status'] ?? '', ['mengerjakan', 'selesai'], true), "status $st, " . ($mon['status'] ?? '-'));
+    [$st] = http('GET', "$base/exams/monitor.php?exam_id=$examOpen", null, $g);
+    check('Guru tidak bisa memantau ujian milik orang lain', $st === 403, "status $st");
+    [$st] = http('GET', "$base/exams/monitor.php?exam_id=$examOpen", null, $s);
+    check('Santri tidak bisa memantau ujian', $st === 403, "status $st");
+    [$st, $res] = http('GET', "$base/exams/manage.php", null, $s);
+    check('Data alur ujian (jumlah soal/koreksi) tidak dikirim ke santri', $st === 200 && !str_contains(json_encode($res), 'perlu_koreksi'), "status $st");
+    $answersBefore = (int) $pdo->query("SELECT COUNT(*) FROM exam_answers a JOIN exam_sessions x ON x.id = a.session_id WHERE x.exam_id = $examOpen")->fetchColumn();
+    [$st] = http('POST', "$base/exams/questions.php", ['exam_id' => $examOpen, 'questions' => []], $a);
+    $answersAfter = (int) $pdo->query("SELECT COUNT(*) FROM exam_answers a JOIN exam_sessions x ON x.id = a.session_id WHERE x.exam_id = $examOpen")->fetchColumn();
+    check('Simpan ulang soal ditolak bila sudah ada peserta (jawaban aman)', $st === 409 && $answersBefore > 0 && $answersAfter === $answersBefore, "status $st, jawaban $answersBefore -> $answersAfter");
+    [$st] = http('DELETE', "$base/exams/questions.php?id=$qid", null, $a);
+    check('Hapus soal ditolak bila sudah ada peserta', $st === 409, "status $st");
     [$st, $res] = http('POST', "$base/academic/master.php", ['type' => 'subject', 'kode' => substr($tag, -8), 'name' => "Mapel baru $tag"], $a);
     $newSubject = (int) ($res['data']['id'] ?? 0);
     if ($newSubject > 0) {

@@ -11,6 +11,13 @@ if ($method === 'GET') {
     $uid = (int) $user['id'];
     $studentId = $user['role'] === 'santri' ? (string) (studentIdForUser($uid) ?? 0) : '0';
 
+    // Hitungan alur ujian hanya untuk staf (tidak dihitung untuk daftar ujian santri)
+    $staffCols = $user['role'] === 'santri' ? '' : ",
+                   (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS jumlah_soal,
+                   (SELECT COUNT(*) FROM exam_sessions es2 WHERE es2.exam_id = e.id AND es2.status = 'submitted'
+                      AND EXISTS (SELECT 1 FROM questions q2 WHERE q2.exam_id = e.id
+                        AND (q2.tipe = 'esai' OR (q2.tipe = 'isian' AND (q2.kunci_text IS NULL OR TRIM(q2.kunci_text) = ''))))) AS perlu_koreksi,
+                   (SELECT COUNT(*) FROM exam_sessions es3 WHERE es3.exam_id = e.id) AS jumlah_peserta";
     $sql = "SELECT e.*, s.name AS mapel, s.kode AS kode,
                    (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ')
                       FROM exam_classes ec JOIN classes c ON c.id = ec.class_id
@@ -23,7 +30,7 @@ if ($method === 'GET') {
                      ORDER BY es.id DESC LIMIT 1) AS session_status,
                    (SELECT er.nilai FROM exam_results er
                      WHERE er.exam_id = e.id AND er.student_id = ?
-                     ORDER BY er.id DESC LIMIT 1) AS nilai
+                     ORDER BY er.id DESC LIMIT 1) AS nilai" . $staffCols . "
             FROM exams e
             LEFT JOIN subjects s ON s.id = e.subject_id
             WHERE e.deleted_at IS NULL" . ($user['role'] === 'guru' ? ' AND e.created_by = ?' : '') . "
@@ -71,6 +78,14 @@ if ($method === 'GET') {
             'detik_menuju_mulai' => ($w = examWindow($e)) !== null ? $w[0] - $now : null,
             'detik_menuju_selesai' => $w !== null ? $w[1] - $now : null,
         ];
+        // Informasi pengelolaan (alur ujian) hanya untuk staf
+        if (!$isStudent) {
+            $out[count($out) - 1] += [
+                'jumlah_soal' => (int) $e['jumlah_soal'],
+                'perlu_koreksi' => (int) $e['perlu_koreksi'],
+                'jumlah_peserta' => (int) $e['jumlah_peserta'],
+            ];
+        }
     }
 
     ok($out, 'OK');

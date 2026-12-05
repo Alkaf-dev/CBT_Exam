@@ -43,7 +43,7 @@ function SiswaListItem({
 
   const menuActions = [
     ...(siswa.status === 'Suspended'
-      ? [{ label: 'Aktivasi Ujian', icon: 'fi-rr-checkbox', action: onActivate, highlight: true }]
+      ? [{ label: 'Aktifkan lagi', icon: 'fi-rr-unlock', action: onActivate, highlight: true }]
       : []),
     { label: 'Lihat Rekap Santri', icon: 'fi-rr-chart-simple', action: onRecap },
     { label: 'Riwayat Pelanggaran', icon: 'fi-rr-triangle-warning', action: onViolations },
@@ -104,7 +104,7 @@ function SiswaListItem({
 
   return (
     <article
-      className={twMerge(`grid min-w-[680px] grid-cols-[minmax(230px,1.3fr)_minmax(220px,1.3fr)_120px_48px] items-center gap-4 border-t-[1.2px] border-line p-3 ${
+      className={twMerge(`grid min-w-[680px] grid-cols-[minmax(260px,2fr)_120px_120px_200px] items-center gap-4 border-t-[1.2px] border-line p-3 ${
         siswa.status === 'Suspended' ? 'bg-th-rose/20' : 'bg-primary'
       }`, className)}
     >
@@ -112,14 +112,24 @@ function SiswaListItem({
         <img src={siswa.avatar || DEFAULT_AVATAR} alt="" onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = DEFAULT_AVATAR }} className="size-10 shrink-0 rounded-xl object-cover" />
         <div className="min-w-0 text-sm space-y-1">
           <h2 className="truncate font-medium">{nama}</h2>
-          <p className="text-th-grey">Kelas {siswa.kelas}</p>
+          <p className="truncate text-th-grey" title={siswa.email}>Kelas {siswa.kelas} · {siswa.email}</p>
         </div>
       </div>
-      <p className="truncate text-sm text-th-grey">{siswa.email}</p>
+      <p className="truncate text-sm text-th-grey">{siswa.nis || '-'}</p>
       <StatusUni className={`w-fit px-3 py-1 text-[10px] ${statusClass}`}>
         {siswa.status}
       </StatusUni>
-      <div className="relative justify-self-end" ref={menuRef}>
+      <div className="relative flex items-center gap-2 justify-self-end" ref={menuRef}>
+        {siswa.status === 'Suspended' && onActivate && (
+          <button
+            type="button"
+            onClick={() => onActivate(siswa)}
+            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-th-green-dark bg-th-green/40 px-3 text-xs font-semibold text-ink hover:brightness-95"
+          >
+            <i className="fi fi-rr-unlock text-[11px]" aria-hidden="true" />
+            Aktifkan lagi
+          </button>
+        )}
         <button
           type="button"
           aria-label={`Opsi untuk ${nama}`}

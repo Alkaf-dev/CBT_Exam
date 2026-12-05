@@ -56,9 +56,19 @@ if (!$session) {
         }
     }
 
-    $ins = db()->prepare("INSERT INTO exam_sessions (exam_id, student_id, started_at, remaining_seconds, status) VALUES (?, ?, NOW(), ?, 'in_progress')");
-    $ins->execute([$examId, $studentId, $durasiSeconds]);
-    $sessionId = (int) db()->lastInsertId();
+    // Kunci baris ujian yang sama dengan penyimpanan soal, agar soal tidak diganti
+    // tepat saat sesi pertama dibuat
+    db()->beginTransaction();
+    try {
+        db()->prepare('SELECT id FROM exams WHERE id = ? FOR UPDATE')->execute([$examId]);
+        $ins = db()->prepare("INSERT INTO exam_sessions (exam_id, student_id, started_at, remaining_seconds, status) VALUES (?, ?, NOW(), ?, 'in_progress')");
+        $ins->execute([$examId, $studentId, $durasiSeconds]);
+        $sessionId = (int) db()->lastInsertId();
+        db()->commit();
+    } catch (Throwable $e) {
+        db()->rollBack();
+        throw $e;
+    }
 
     $newSess = db()->prepare('SELECT * FROM exam_sessions WHERE id = ? LIMIT 1');
     $newSess->execute([$sessionId]);

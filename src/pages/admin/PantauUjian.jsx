@@ -1,0 +1,279 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
+import { SearchBar } from '../../components/atom/SearchBar'
+import { apiRequest } from '../../api/client'
+
+const REFRESH_MS = 10000
+
+const STATUS = {
+  belum_mulai: { label: 'Belum mulai', icon: 'fi-rr-time-quarter-to', cls: 'border-line bg-page text-th-grey' },
+  mengerjakan: { label: 'Mengerjakan', icon: 'fi-rr-pen-clip', cls: 'border-th-blue-dark bg-th-blue/40 text-th-blue-darker' },
+  selesai: { label: 'Selesai', icon: 'fi-rr-check-circle', cls: 'border-th-green-dark bg-th-green/30 text-ink' },
+  tersuspend: { label: 'Tersuspend', icon: 'fi-rr-lock', cls: 'border-th-rose-dark bg-th-rose/30 text-th-rose-darker' },
+}
+const ORDER = ['tersuspend', 'mengerjakan', 'belum_mulai', 'selesai']
+
+const formatSisa = (detik) => {
+  if (detik === null || detik === undefined) return '–'
+  const m = Math.floor(detik / 60)
+  const s = detik % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+// Ujian yang layak dipantau: aktif dan belum lewat jam selesai
+const isLive = (ex) => ex.status === 'aktif' && !(Number(ex.detik_menuju_selesai) < 0)
+
+function PantauUjian() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [exams, setExams] = useState(null)
+  const [rawData, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('semua')
+  const [updatedAt, setUpdatedAt] = useState(null)
+  const [busyId, setBusyId] = useState(null)
+  const [notice, setNotice] = useState('')
+
+  const examId = Number(searchParams.get('exam')) || null
+  // Data ujian sebelumnya tidak ditampilkan saat berpindah ujian
+  const data = rawData && rawData.exam.id === examId ? rawData : null
+
+  useEffect(() => {
+    apiRequest('/exams/manage.php')
+      .then((res) => setExams(res.data || []))
+      .catch(() => setExams([]))
+  }, [])
+
+  const liveExams = useMemo(() => (exams || []).filter(isLive), [exams])
+  // Ujian terpilih yang sudah berakhir tetap boleh dibuka lewat tautan
+  const options = useMemo(() => {
+    const list = [...liveExams]
+    const picked = (exams || []).find((e) => Number(e.id) === examId)
+    if (picked && !list.some((e) => e.id === picked.id)) list.unshift(picked)
+    return list
+  }, [exams, liveExams, examId])
+
+  // Pilih otomatis ujian yang sudah dimulai; bila belum ada, yang terjadwal paling awal
+  useEffect(() => {
+    if (!examId && liveExams.length > 0) {
+      const started = liveExams.find((e) => !(Number(e.detik_menuju_mulai) > 0))
+      setSearchParams({ exam: String((started || liveExams[0]).id) }, { replace: true })
+    }
+  }, [examId, liveExams, setSearchParams])
+
+  const load = useCallback(() => {
+    if (!examId) return Promise.resolve()
+    return apiRequest(`/exams/monitor.php?exam_id=${examId}`)
+      .then((res) => {
+        setData(res.data)
+        setError('')
+        setUpdatedAt(new Date())
+      })
+      .catch((err) => setError(err.message || 'Gagal memuat data pemantauan.'))
+  }, [examId])
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, REFRESH_MS)
+    const first = setTimeout(load, 0)
+    return () => {
+      clearInterval(timer)
+      clearTimeout(first)
+    }
+  }, [load])
+
+  const handleUnsuspend = async (row) => {
+    setBusyId(row.user_id)
+    try {
+      await apiRequest('/users/manage.php', { method: 'PUT', body: { id: row.user_id, action: 'unsuspend_student' } })
+      setNotice(`${row.nama} diaktifkan kembali dan bisa login lagi.`)
+      setTimeout(() => setNotice(''), 5000)
+      await load()
+    } catch (err) {
+      setNotice(err.message || 'Gagal mengaktifkan santri.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return (data?.santri || [])
+      .filter((r) => statusFilter === 'semua' || r.status === statusFilter)
+      .filter((r) => !q || r.nama.toLowerCase().includes(q) || String(r.nis || '').includes(q))
+      .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.nama.localeCompare(b.nama))
+  }, [data, search, statusFilter])
+
+  const totalSoal = data?.total_soal || 0
+  const ringkas = data?.ringkasan || {}
+  const total = (data?.santri || []).length
+
+  return (
+    <>
+      <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="font-title text-4xl font-bold">Pantau Ujian</h1>
+          <p className="mt-1 text-sm text-th-grey">
+            Diperbarui otomatis tiap 10 detik{updatedAt && ` · terakhir ${updatedAt.toLocaleTimeString('id-ID')}`}
+          </p>
+        </div>
+        {options.length > 0 && (
+          <select
+            aria-label="Pilih ujian"
+            value={examId || ''}
+            onChange={(e) => {
+              setStatusFilter('semua')
+              setSearchParams({ exam: e.target.value })
+            }}
+            className="h-11 min-w-72 cursor-pointer rounded-xl border-[1.2px] border-line bg-primary px-3 text-sm text-ink outline-none focus:border-th-grey"
+          >
+            {options.map((ex) => (
+              <option key={ex.id} value={ex.id}>
+                {[ex.mapel || ex.judul, ex.tipe, ex.kelas && `Kelas ${ex.kelas}`, Number(ex.detik_menuju_mulai) > 0 && '(belum mulai)'].filter(Boolean).join(' · ')}
+              </option>
+            ))}
+          </select>
+        )}
+      </header>
+
+      {exams === null ? (
+        <p className="text-sm text-th-grey">Memuat...</p>
+      ) : options.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-12 text-center text-th-grey">
+          <i className="fi fi-rr-screen text-3xl text-th-offgrey" aria-hidden="true" />
+          <p className="text-lg font-medium">Tidak ada ujian yang sedang berlangsung</p>
+          <p className="text-sm">Ujian yang sudah diaktivasi dan sedang dalam jadwalnya akan muncul di sini.</p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-6">
+          {data && (
+            <p className="text-sm text-th-grey">
+              {data.exam.tanggal && new Date(`${String(data.exam.tanggal).slice(0, 10)}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {data.exam.jam_mulai && ` · ${String(data.exam.jam_mulai).slice(0, 5)}–${String(data.exam.jam_selesai).slice(0, 5)}`}
+              {` · ${totalSoal} soal · ${data.exam.durasi} menit`}
+              {data.exam.berakhir && <b className="ml-2 font-medium text-ink">· Ujian sudah berakhir</b>}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Saring status santri">
+            {[{ key: 'semua', label: 'Semua', count: total }, ...ORDER.map((k) => ({ key: k, label: STATUS[k].label, count: ringkas[k] || 0, icon: STATUS[k].icon }))].map((c) => {
+              const active = statusFilter === c.key
+              return (
+                <button
+                  key={c.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(c.key)}
+                  className={`flex h-14 min-w-36 cursor-pointer items-center justify-between gap-3 rounded-2xl border px-4 text-left transition-colors ${active ? 'border-th-blue-dark bg-th-blue/30' : 'border-line bg-primary hover:bg-page'}`}
+                >
+                  <span className="flex items-center gap-2 text-sm text-th-grey">
+                    {c.icon && <i className={`fi ${c.icon}`} aria-hidden="true" />}
+                    {c.label}
+                  </span>
+                  <span className="text-2xl font-semibold text-ink">{c.count}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <SearchBar
+            placeholder="Cari nama atau NIS..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-10 w-full"
+          />
+
+          {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
+          {error && <p role="alert" className="rounded-lg bg-th-rose/20 px-3 py-2 text-sm text-th-rose-darker">{error}</p>}
+
+          {!data ? (
+            <p className="text-sm text-th-grey">Memuat data santri...</p>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-line bg-primary">
+              <table className="w-full text-sm">
+                <thead className="bg-page text-left text-th-grey">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 font-medium">Santri</th>
+                    <th scope="col" className="px-4 py-3 font-medium">Status</th>
+                    <th scope="col" className="px-4 py-3 font-medium">Terjawab</th>
+                    <th scope="col" className="px-4 py-3 font-medium">Sisa waktu</th>
+                    <th scope="col" className="px-4 py-3 font-medium">Pelanggaran</th>
+                    <th scope="col" className="px-4 py-3 text-right font-medium">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 && (
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-th-grey">Tidak ada santri yang cocok.</td></tr>
+                  )}
+                  {rows.map((r) => {
+                    const st = r.status === 'belum_mulai' && data.exam.berakhir
+                      ? { ...STATUS.belum_mulai, label: 'Tidak mengikuti' }
+                      : STATUS[r.status]
+                    const persen = totalSoal > 0 ? Math.min(100, Math.round((r.terjawab / totalSoal) * 100)) : 0
+                    return (
+                      <tr key={r.student_id} className="border-t border-line align-middle">
+                        <td className="px-4 py-3">
+                          <p className="font-medium">{r.nama}</p>
+                          <p className="text-xs text-th-grey">{[r.nis && `NIS ${r.nis}`, r.kelas && `Kelas ${r.kelas}`].filter(Boolean).join(' · ')}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${st.cls}`}>
+                            <i className={`fi ${st.icon} text-[10px]`} aria-hidden="true" />
+                            {st.label}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          {r.status === 'belum_mulai' ? (
+                            <span className="text-th-offgrey">–</span>
+                          ) : (
+                            <span className="flex items-center gap-2">
+                              <span className="h-2 w-24 overflow-hidden rounded-full bg-page" aria-hidden="true">
+                                <span className="block h-full rounded-full bg-th-blue-dark" style={{ width: `${persen}%` }} />
+                              </span>
+                              <span className="tabular-nums">{r.terjawab}/{totalSoal}</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">{r.status === 'mengerjakan' ? formatSisa(r.sisa_detik) : '–'}</td>
+                        <td className="px-4 py-3">
+                          {r.pelanggaran > 0 ? (
+                            <span title={r.pelanggaran_terakhir || ''} className="inline-flex items-center gap-1 text-th-rose-darker">
+                              <i className="fi fi-rr-shield-exclamation text-xs" aria-hidden="true" />
+                              {r.pelanggaran}
+                              {r.pelanggaran_terakhir && <span className="ml-1 max-w-56 truncate text-xs text-th-grey">{r.pelanggaran_terakhir}</span>}
+                            </span>
+                          ) : (
+                            <span className="text-th-offgrey">0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {r.status === 'tersuspend' && r.can_manage && (
+                            <button
+                              type="button"
+                              disabled={busyId === r.user_id}
+                              onClick={() => handleUnsuspend(r)}
+                              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-th-green-dark bg-th-green/40 px-3 text-xs font-semibold text-ink hover:brightness-95 disabled:cursor-wait disabled:opacity-50"
+                            >
+                              <i className="fi fi-rr-unlock" aria-hidden="true" />
+                              {busyId === r.user_id ? 'Memproses...' : 'Aktifkan lagi'}
+                            </button>
+                          )}
+                          {r.status === 'tersuspend' && !r.can_manage && (
+                            <span className="text-xs text-th-grey">Hubungi admin</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+export default PantauUjian

@@ -1,4 +1,4 @@
-  import { useEffect, useState } from 'react'
+  import { useEffect, useRef, useState } from 'react'
   import { useParams, useSearchParams } from 'react-router'
   import { ButtonUni } from '../../components/atom/Button'
   import { CardUni } from '../../components/atom/Card'
@@ -210,6 +210,12 @@
     const [questions, setQuestions] = useState(() => [createQuestion(1)])
     const [nextQuestionId, setNextQuestionId] = useState(2)
     const [saveMsg, setSaveMsg] = useState('')
+    // Simpan otomatis: 'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'locked'
+    const [autoState, setAutoState] = useState('idle')
+    const [autoError, setAutoError] = useState('')
+    const [lastSavedAt, setLastSavedAt] = useState(null)
+    // Isi soal terakhir yang sama dengan database (null = belum dimuat)
+    const [savedSnapshot, setSavedSnapshot] = useState(null)
   
     const [participants, setParticipants] = useState([])
     const [selectedSessionId, setSelectedSessionId] = useState('')
@@ -268,6 +274,11 @@
         })
       }
   
+      if (found && Number(found.jumlah_peserta) > 0) {
+        setAutoState('locked')
+        setAutoError('Soal terkunci: sudah ada santri yang mengerjakan ujian ini, jadi perubahan tidak disimpan.')
+      }
+
       const dbQuestions = resQuestions.data || []
       if (dbQuestions.length > 0) {
         const mapped = dbQuestions.map((q, idx) => {
@@ -292,6 +303,9 @@
         })
         setQuestions(mapped)
         setNextQuestionId(Math.max(...mapped.map((m) => Number(m.id) || 0), 0) + 1)
+        setSavedSnapshot(JSON.stringify(mapped))
+      } else {
+        setSavedSnapshot(JSON.stringify([createQuestion(1)]))
       }
   
       const listResults = resResults.data || []
@@ -399,7 +413,11 @@
       updateQuestion(questionId, { image: res.data.url })
     }
   
-    const saveAllQuestions = async () => {
+    const saveInFlight = useRef(false)
+    const saveAllQuestions = async ({ silent = false } = {}) => {
+      if (saveInFlight.current) return
+      saveInFlight.current = true
+      const snapshot = JSON.stringify(questions)
       const payloadQuestions = questions.map((q) => {
         const tipe = editorTypeToDb[q.type] || 'pg'
         let kunci = q.answer
@@ -417,13 +435,69 @@
           poin: Number(q.points) || 0,
         }
       })
-      await apiRequest('/exams/questions.php', {
-        method: 'POST',
-        body: { exam_id: Number(examId), questions: payloadQuestions },
-      })
-      setSaveMsg('Seluruh soal berhasil disimpan ke database!')
-      setTimeout(() => setSaveMsg(''), 4000)
+      setAutoState('saving')
+      try {
+        await apiRequest('/exams/questions.php', {
+          method: 'POST',
+          body: { exam_id: Number(examId), questions: payloadQuestions },
+        })
+        setSavedSnapshot(snapshot)
+        setLastSavedAt(new Date())
+        setAutoError('')
+        setAutoState('saved')
+        if (!silent) {
+          setSaveMsg('Seluruh soal tersimpan.')
+          setTimeout(() => setSaveMsg(''), 4000)
+        }
+      } catch (err) {
+        setAutoError(err.message || 'Gagal menyimpan soal.')
+        setAutoState(err.status === 409 ? 'locked' : 'error')
+      } finally {
+        saveInFlight.current = false
+      }
     }
+
+    // Simpan otomatis 2 detik setelah perubahan terakhir — HANYA untuk ujian draft.
+    // Ujian yang sudah aktif disimpan manual agar santri tidak mendapat soal setengah jadi.
+    // Hanya dipicu oleh perubahan soal: setelah gagal tidak mengulang sampai ada ketikan baru.
+    const autoSaveEnabled = examMeta.status === 'draft' && autoState !== 'locked'
+    const latestSave = useRef(saveAllQuestions)
+    useEffect(() => {
+      latestSave.current = saveAllQuestions
+    })
+    useEffect(() => {
+      if (!autoSaveEnabled || savedSnapshot === null) return undefined
+      if (JSON.stringify(questions) === savedSnapshot) return undefined
+      const timer = setTimeout(() => latestSave.current({ silent: true }), 2000)
+      return () => clearTimeout(timer)
+    }, [questions, savedSnapshot, autoSaveEnabled])
+
+    const isDirty = savedSnapshot !== null && JSON.stringify(questions) !== savedSnapshot
+
+    // Peringatkan bila menutup tab saat ada perubahan yang belum tersimpan
+    useEffect(() => {
+      if (!isDirty) return undefined
+      const warn = (event) => {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+      window.addEventListener('beforeunload', warn)
+      return () => window.removeEventListener('beforeunload', warn)
+    }, [isDirty])
+
+    const saveStatusText = autoState === 'locked'
+      ? autoError
+      : autoState === 'error'
+        ? `Gagal menyimpan: ${autoError}`
+        : autoState === 'saving'
+          ? 'Menyimpan...'
+          : isDirty
+            ? (autoSaveEnabled
+              ? 'Ada perubahan, menyimpan otomatis...'
+              : 'Ujian sudah aktif: ada perubahan yang belum disimpan, klik Simpan Sekarang')
+            : lastSavedAt
+              ? `Tersimpan pukul ${lastSavedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`
+              : autoSaveEnabled ? 'Perubahan tersimpan otomatis' : 'Semua perubahan tersimpan'
   
     const updateReviewQuestion = (questionId, updates) => {
       setReviewQuestions((current) => current.map((question) =>
@@ -518,7 +592,7 @@
             <h1 className="text-4xl font-bold font-title">{exam.title}</h1>
             <p className="mt-1 text-lg text-th-grey">{exam.subtitle}</p>
           </div>
-          <SegmentedControl value={tab} onChange={changeTab} className="w-auto">
+          <SegmentedControl value={tab} onChange={changeTab} className="h-12 w-auto gap-1 text-base">
             {availableTabs.map((value) => (
               <SegmentedOption key={value} value={value}>{tabLabels[value]}</SegmentedOption>
             ))}
@@ -527,22 +601,46 @@
   
         {tab === 'pertanyaan' && (
           <>
-            <div className="flex items-center justify-between rounded-2xl bg-primary px-5 py-4 text-th-blue-dark">
-              <p className="text-sm font-medium">
-                Total poin : {totalPoints} {saveMsg && <span className="ml-3 text-xs text-ink">• {saveMsg}</span>}
-              </p>
-              <div className="flex items-center gap-3">
-                <ButtonUni type="button" onClick={saveAllQuestions} className="h-9 rounded-lg bg-th-blue px-4 text-xs font-bold text-th-blue-darker">
-                  Simpan Soal
-                </ButtonUni>
+            <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-primary px-5 py-3 shadow-sm">
+              <div className="flex flex-col">
+                <p className="text-sm font-medium text-ink">
+                  {questions.length} soal · Total poin {totalPoints}
+                  {saveMsg && <span className="ml-3 text-xs text-th-green-dark">• {saveMsg}</span>}
+                </p>
+                <p
+                  role="status"
+                  className={`flex items-center gap-1.5 text-xs ${autoState === 'error' || autoState === 'locked' ? 'text-th-rose-darker' : 'text-th-grey'}`}
+                >
+                  <i
+                    className={`fi ${autoState === 'error' || autoState === 'locked' ? 'fi-rr-exclamation' : autoState === 'saving' || isDirty ? 'fi-rr-refresh' : 'fi-rr-cloud-check'} text-[11px]`}
+                    aria-hidden="true"
+                  />
+                  {saveStatusText}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  aria-label="Preview ujian"
                   onClick={openExamPreview}
-                  className="text-lg text-th-grey hover:text-ink"
+                  className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-xs font-medium text-th-grey hover:bg-page"
                 >
-                  <i className="fi fi-rr-eye" aria-hidden="true" />
+                  <i className="fi fi-rr-eye" aria-hidden="true" /> Preview
                 </button>
+                <button
+                  type="button"
+                  onClick={addQuestion}
+                  className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-xs font-medium text-th-grey hover:bg-page"
+                >
+                  <i className="fi fi-rr-plus" aria-hidden="true" /> Tambah Soal
+                </button>
+                <ButtonUni
+                  type="button"
+                  disabled={autoState === 'saving' || autoState === 'locked'}
+                  onClick={() => saveAllQuestions()}
+                  className="h-9 rounded-lg border border-th-blue-dark bg-th-blue px-4 text-xs font-bold text-th-blue-darker disabled:opacity-50"
+                >
+                  Simpan Sekarang
+                </ButtonUni>
               </div>
             </div>
   

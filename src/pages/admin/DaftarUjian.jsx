@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import * as XLSX from 'xlsx'
-import { ExamCard } from '../../components/ExamCards'
 import { ButtonUni } from '../../components/atom/Button'
 import { SearchBar } from '../../components/atom/SearchBar'
 import { CardUni } from '../../components/atom/Card'
@@ -477,9 +477,147 @@ function ExamActivationDialog({ exam, onClose, onSaved }) {
   )
 }
 
+// ---------- Alur ujian: Soal -> Aktivasi -> Berlangsung -> Koreksi -> Nilai ----------
+const isEnded = (ex) => ex.status === 'selesai' || (ex.status === 'aktif' && Number(ex.detik_menuju_selesai) < 0)
+
+const stageOf = (ex) =>
+  ex.status === 'draft'
+    ? 'draft'
+    : !isEnded(ex)
+      ? 'berlangsung'
+      : Number(ex.perlu_koreksi) > 0
+        ? 'koreksi'
+        : 'selesai'
+
+const STEP_LABELS = ['Soal', 'Aktivasi', 'Berlangsung', 'Koreksi', 'Nilai']
+
+function stepStates(ex) {
+  const adaSoal = Number(ex.jumlah_soal) > 0
+  const stage = stageOf(ex)
+  const idx = stage === 'draft'
+    ? (adaSoal ? 1 : 0)
+    : stage === 'berlangsung' ? 2 : stage === 'koreksi' ? 3 : 5
+  return STEP_LABELS.map((label, i) => ({ label, state: i < idx ? 'done' : i === idx ? 'current' : 'todo' }))
+}
+
+function ExamStepper({ exam }) {
+  const steps = stepStates(exam)
+  return (
+    <ol className="flex flex-wrap items-center gap-1 text-xs" aria-label="Tahapan ujian">
+      {steps.map((s, i) => (
+        <li key={s.label} className="flex items-center gap-1">
+          <span
+            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 ${
+              s.state === 'done'
+                ? 'border-th-green-dark bg-th-green/30 text-ink'
+                : s.state === 'current'
+                  ? 'border-th-blue-dark bg-th-blue/40 font-semibold text-ink'
+                  : 'border-line text-th-offgrey'
+            }`}
+            aria-current={s.state === 'current' ? 'step' : undefined}
+          >
+            <i
+              className={`fi ${s.state === 'done' ? 'fi-rr-check' : s.state === 'current' ? 'fi-rr-arrow-right' : 'fi-rr-circle'} text-[9px]`}
+              aria-hidden="true"
+            />
+            {s.label}
+            <span className="sr-only">{s.state === 'done' ? ' (selesai)' : s.state === 'current' ? ' (tahap sekarang)' : ''}</span>
+          </span>
+          {i < steps.length - 1 && <span className="h-px w-2 bg-line" aria-hidden="true" />}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor }) {
+  const stage = stageOf(exam)
+  const adaSoal = Number(exam.jumlah_soal) > 0
+  const terjadwal = stage === 'berlangsung' && Number(exam.detik_menuju_mulai) > 0
+  const jam = exam.jam_mulai && exam.jam_selesai ? `${String(exam.jam_mulai).slice(0, 5)}–${String(exam.jam_selesai).slice(0, 5)}` : ''
+  const tanggal = exam.tanggal ? new Date(`${String(exam.tanggal).slice(0, 10)}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+
+  // Satu tombol utama = langkah berikutnya yang harus dilakukan
+  let primary
+  let note = ''
+  if (stage === 'draft' && !adaSoal) {
+    primary = { label: 'Isi Soal', icon: 'fi-rr-pen-clip', run: () => onOpen(exam, 'pertanyaan') }
+  } else if (stage === 'draft' && canActivate) {
+    primary = { label: 'Aktivasi', icon: 'fi-rr-calendar-clock', run: () => onActivate(exam) }
+  } else if (stage === 'draft') {
+    primary = { label: 'Kelola Soal', icon: 'fi-rr-pen-clip', run: () => onOpen(exam, 'pertanyaan') }
+    note = 'Menunggu aktivasi Super Admin'
+  } else if (stage === 'berlangsung') {
+    primary = { label: 'Pantau', icon: 'fi-rr-screen', run: () => onMonitor(exam) }
+    if (terjadwal) note = 'Belum dimulai'
+  } else if (stage === 'koreksi') {
+    primary = { label: `Koreksi ${exam.perlu_koreksi} Jawaban`, icon: 'fi-rr-pen-clip', run: () => onOpen(exam, 'jawaban') }
+  } else {
+    primary = { label: 'Lihat Hasil', icon: 'fi-rr-chart-histogram', run: () => onOpen(exam, 'jawaban') }
+  }
+
+  const secondaryClass = 'flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page'
+
+  return (
+    <CardUni className="flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h3 className="text-lg/[120%] font-medium">{exam.mapel || exam.judul}</h3>
+          <span className="text-sm text-th-grey">
+            {[exam.tipe, exam.kelas && `Kelas ${exam.kelas}`, tanggal, jam].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <ExamStepper exam={exam} />
+          <span className="text-xs text-th-grey">
+            {Number(exam.jumlah_soal) || 0} soal{Number(exam.jumlah_peserta) > 0 ? ` · ${exam.jumlah_peserta} peserta` : ''}
+          </span>
+          {note && <span className="text-xs font-medium text-th-grey">{note}</span>}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {stage === 'berlangsung' && Number(exam.perlu_koreksi) > 0 && (
+          <button type="button" onClick={() => onOpen(exam, 'jawaban')} className={secondaryClass}>
+            <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Koreksi ({exam.perlu_koreksi})
+          </button>
+        )}
+        {stage !== 'draft' && (
+          <button type="button" onClick={() => onOpen(exam, 'pertanyaan')} className={secondaryClass} title="Lihat / ubah soal">
+            <i className="fi fi-rr-document" aria-hidden="true" /> Soal
+          </button>
+        )}
+        {canActivate && stage !== 'draft' && (
+          <button type="button" onClick={() => onActivate(exam)} className={secondaryClass}>
+            <i className="fi fi-rr-calendar-clock" aria-hidden="true" /> Jadwal
+          </button>
+        )}
+        {stage === 'draft' && adaSoal && canActivate && (
+          <button type="button" onClick={() => onOpen(exam, 'pertanyaan')} className={secondaryClass}>
+            <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Soal
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={primary.run}
+          className="flex h-10 min-w-36 cursor-pointer items-center justify-center gap-2 rounded-xl border border-th-blue-dark bg-th-blue px-4 text-sm font-semibold text-th-blue-darker hover:brightness-95"
+        >
+          <i className={`fi ${primary.icon}`} aria-hidden="true" />
+          {primary.label}
+        </button>
+      </div>
+    </CardUni>
+  )
+}
+
 function DaftarUjian() {
-  const [popupMode, setPopupMode] = useState(null)
-  const [statusFilter, setStatusFilter] = useState('Semua')
+  const [searchParams, setSearchParams] = useSearchParams()
+  // Tautan dari dashboard: ?status=draft|berlangsung|koreksi|selesai, ?buat=1, ?impor=1
+  const [popupMode, setPopupMode] = useState(() =>
+    searchParams.get('buat') ? 'create' : searchParams.get('impor') ? 'import' : null)
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const st = searchParams.get('status')
+    return ['draft', 'berlangsung', 'koreksi', 'selesai'].includes(st) ? st : 'Semua'
+  })
   const [activationTarget, setActivationTarget] = useState(null)
   const [notice, setNotice] = useState('')
   const [showAllExams, setShowAllExams] = useState(false)
@@ -513,18 +651,17 @@ function DaftarUjian() {
       await loadData()
     }
     init()
+    if (searchParams.get('buat') || searchParams.get('impor')) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('buat')
+        next.delete('impor')
+        return next
+      }, { replace: true })
+    }
+    // Hanya sekali saat halaman dibuka (membersihkan parameter tautan)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  const formatExamItem = (ex) => ({
-    ...ex,
-    examLabel: `${ex.tipe}-${ex.kode}-${ex.kelas || '12'}-${String(ex.tanggal).slice(0, 4)}-Semester ${ex.semester}`,
-    actionLabel:
-      ex.status === 'draft'
-        ? 'Kelola Soal'
-        : ex.status === 'aktif'
-          ? 'Lihat Progress'
-          : 'Koreksi Jawaban',
-  })
 
   const filteredExams = exams.filter((e) => {
     const cocokNama =
@@ -535,19 +672,24 @@ function DaftarUjian() {
       kelasFilter === 'Semua' ||
       (e.kelas || '').split(',').map((k) => k.trim()).includes(kelasFilter)
 
-    const cocokStatus = statusFilter === 'Semua' || e.status === statusFilter
+    // "Perlu koreksi" = ada jawaban esai/isian yang belum dikoreksi, termasuk ujian yang masih berjalan
+    const cocokStatus = statusFilter === 'Semua'
+      || (statusFilter === 'koreksi' ? Number(e.perlu_koreksi) > 0 : stageOf(e) === statusFilter)
 
     return cocokNama && cocokTipe && cocokKelas && cocokStatus
   })
 
-  const activeExams = filteredExams.filter((e) => e.status === 'aktif').map(formatExamItem)
-  const rawOtherExams = filteredExams.filter((e) => e.status !== 'aktif').map(formatExamItem)
-  const otherExams = showAllExams ? rawOtherExams : rawOtherExams.slice(0, 4)
+  const groups = [
+    { key: 'berlangsung', title: 'Sedang Berlangsung / Terjadwal', empty: 'Tidak ada ujian yang sedang berlangsung.' },
+    { key: 'koreksi', title: 'Perlu Dikoreksi' },
+    { key: 'draft', title: 'Draft (Belum Aktif)' },
+    { key: 'selesai', title: 'Selesai' },
+  ].map((g) => ({ ...g, items: filteredExams.filter((e) => stageOf(e) === g.key) }))
 
-  const openExamEditor = (exam) => {
-    const tab = exam.status === 'draft' || exam.actionLabel === 'Kelola Soal' ? 'pertanyaan' : 'jawaban'
+  const openExamEditor = (exam, tab = 'pertanyaan') => {
     transitionNavigate(`/admin/daftar-ujian/${exam.id}?tab=${tab}`)
   }
+  const openMonitor = (exam) => transitionNavigate(`/admin/pantau-ujian?exam=${exam.id}`)
 
   const createExam = async (payload, importedQuestions = []) => {
     const res = await apiRequest('/exams/manage.php', { method: 'POST', body: payload })
@@ -609,8 +751,9 @@ function DaftarUjian() {
             <select aria-label="Filter status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${filterSelectClass} flex-1 md:w-40 md:flex-none`}>
               <option value="Semua">Semua Status</option>
               <option value="draft">Draft</option>
-              <option value="aktif">Berlangsung</option>
-              <option value="selesai">Selesai / Koreksi</option>
+              <option value="berlangsung">Berlangsung</option>
+              <option value="koreksi">Perlu Koreksi</option>
+              <option value="selesai">Selesai</option>
             </select>
           </div>
         </div>
@@ -625,77 +768,48 @@ function DaftarUjian() {
 
       {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
 
-      <section className="flex flex-col gap-4">
-        <h2 className="text-2xl font-medium">Ujian Berlangsung</h2>
-        <ul className="flex flex-col gap-2">
-          {activeExams.length > 0 ? (
-            activeExams.map((exam) => (
-              <li key={exam.id}>
-                <ExamCard
-                  examData={exam}
-                  cardStyle="list"
-                  examLabelOverride={exam.examLabel}
-                  actionLabel="Lihat Progress"
-                  onAction={openExamEditor}
-                  extraAction={canActivate ? (
-                    <button
-                      type="button"
-                      onClick={() => setActivationTarget(exam)}
-                      className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page"
-                    >
-                      <i className="fi fi-rr-calendar-clock" aria-hidden="true" />
-                      Aktivasi
-                    </button>
-                  ) : null}
-                />
-              </li>
-            ))
-          ) : (
-            <p className="text-sm text-th-grey">Belum ada ujian yang sedang berlangsung.</p>
-          )}
-        </ul>
-      </section>
+      {groups.map((g) => {
+        // Tanpa filter status: kelompok kosong disembunyikan (kecuali "berlangsung"), Selesai dipotong 4
+        if (g.items.length === 0 && (g.key !== 'berlangsung' || statusFilter !== 'Semua')) return null
+        const limited = g.key === 'selesai' && !showAllExams && statusFilter === 'Semua'
+        const items = limited ? g.items.slice(0, 4) : g.items
+        return (
+          <section key={g.key} className="flex flex-col gap-4">
+            <h2 className="text-2xl font-medium">
+              {g.title} <span className="text-base font-normal text-th-grey">({g.items.length})</span>
+            </h2>
+            {items.length > 0 ? (
+              <ul className="flex flex-col gap-2">
+                {items.map((exam) => (
+                  <li key={exam.id}>
+                    <AdminExamRow
+                      exam={exam}
+                      canActivate={canActivate}
+                      onOpen={openExamEditor}
+                      onActivate={setActivationTarget}
+                      onMonitor={openMonitor}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-th-grey">{g.empty}</p>
+            )}
+            {limited && g.items.length > 4 && (
+              <ButtonUni
+                type="button"
+                onClick={() => setShowAllExams(true)}
+                className="mx-auto border border-line bg-transparent px-8 py-4 font-bold text-th-grey"
+              >
+                Lihat Semua ({g.items.length})
+              </ButtonUni>
+            )}
+          </section>
+        )
+      })}
 
-      <section className="flex flex-col gap-4">
-        <h2 className="text-2xl font-medium">Ujian Lain</h2>
-        <ul className="flex flex-col gap-2">
-          {otherExams.length > 0 ? (
-            otherExams.map((exam) => (
-              <li key={exam.id}>
-                <ExamCard
-                  examData={exam}
-                  cardStyle="list"
-                  examLabelOverride={exam.examLabel}
-                  actionLabel={exam.actionLabel}
-                  actionClassName={exam.status === 'draft' ? 'cursor-pointer bg-primary text-th-grey' : ''}
-                  onAction={openExamEditor}
-                  extraAction={canActivate ? (
-                    <button
-                      type="button"
-                      onClick={() => setActivationTarget(exam)}
-                      className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page"
-                    >
-                      <i className="fi fi-rr-calendar-clock" aria-hidden="true" />
-                      Aktivasi
-                    </button>
-                  ) : null}
-                />
-              </li>
-            ))
-          ) : (
-            <p className="text-sm text-th-grey">Belum ada ujian draft atau selesai. Klik "Buat Soal Ujian".</p>
-          )}
-        </ul>
-      </section>
-
-      {rawOtherExams.length > 4 && !showAllExams && (
-        <ButtonUni
-          type="button"
-          onClick={() => setShowAllExams(true)}
-          className="mx-auto -mt-2 border border-line bg-transparent px-8 py-4 font-bold text-th-grey"
-        >
-          Lihat Semua
-        </ButtonUni>
+      {filteredExams.length === 0 && (
+        <p className="text-sm text-th-grey">Tidak ada ujian yang cocok dengan filter. Klik "Buat Soal Ujian" untuk membuat ujian baru.</p>
       )}
 
       {activationTarget && (
