@@ -9,8 +9,95 @@ declare(strict_types=1);
 
 require __DIR__ . '/../_bootstrap.php';
 
-method('GET');
 $user = requireAdmin();
+$httpMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+if ($httpMethod === 'POST') {
+    // Tindakan pengawas untuk satu santri: tambah waktu / buka lagi sesi yang sudah dikumpulkan
+    $examId = (int) input('exam_id', 0);
+    $studentId = (int) input('student_id', 0);
+    $action = (string) input('action', '');
+    $menit = (int) input('menit', 0);
+    if ($examId <= 0 || $studentId <= 0) {
+        fail('exam_id dan student_id wajib diisi.');
+    }
+    if ($menit < 1 || $menit > 180) {
+        fail('Tambahan waktu harus 1–180 menit.');
+    }
+    requireExamAccess($user, $examId);
+
+    $ex = db()->prepare('SELECT * FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $ex->execute([$examId]);
+    $exam = $ex->fetch();
+    if (!$exam) {
+        fail('Ujian tidak ditemukan.', 404);
+    }
+    if ($exam['status'] !== 'aktif') {
+        fail('Ujian ini sudah ditutup. Ubah statusnya menjadi aktif lewat Jadwal terlebih dahulu.', 409);
+    }
+    $st = db()->prepare('SELECT st.id, u.id AS user_id, u.nama_lengkap, u.status FROM students st JOIN users u ON u.id = st.user_id WHERE st.id = ? LIMIT 1');
+    $st->execute([$studentId]);
+    $student = $st->fetch();
+    if (!$student) {
+        fail('Santri tidak ditemukan.', 404);
+    }
+
+    db()->beginTransaction();
+    try {
+        $ss = db()->prepare('SELECT * FROM exam_sessions WHERE exam_id = ? AND student_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE');
+        $ss->execute([$examId, $studentId]);
+        $session = $ss->fetch();
+        if (!$session) {
+            fail('Santri ini belum memulai ujian.', 409);
+        }
+        $sid = (int) $session['id'];
+        $now = time();
+
+        if ($action === 'add_time') {
+            if ($session['status'] !== 'in_progress') {
+                fail('Santri sudah mengumpulkan ujian. Gunakan "Buka lagi".', 409);
+            }
+        } elseif ($action === 'reopen') {
+            if ($session['status'] === 'in_progress') {
+                fail('Santri masih mengerjakan ujian.', 409);
+            }
+            $unsuspend = $student['status'] === 'suspended';
+            if ($unsuspend && !canManageUser($user, (int) $student['user_id'])) {
+                fail('Akun santri ini sedang disuspend. Minta Admin mengaktifkannya terlebih dahulu.', 403);
+            }
+            db()->prepare('DELETE FROM exam_results WHERE session_id = ?')->execute([$sid]);
+            // Jawaban bisa berubah: koreksi manual sebelumnya perlu dinilai ulang
+            db()->prepare('UPDATE exam_answers SET graded_by = NULL WHERE session_id = ?')->execute([$sid]);
+            db()->prepare("UPDATE exam_sessions SET status = 'in_progress', submitted_at = NULL WHERE id = ?")->execute([$sid]);
+            if ($unsuspend) {
+                db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ?")->execute([(int) $student['user_id']]);
+            }
+        } else {
+            fail('Aksi tidak dikenal.');
+        }
+
+        // Batas baru = (batas sekarang, atau sekarang bila sudah lewat) + tambahan menit
+        $newDeadline = max(sessionDeadline($session, $exam), $now) + $menit * 60;
+        $extra = max(0, $newDeadline - sessionBaseDeadline($session, $exam));
+        db()->prepare('UPDATE exam_sessions SET extra_seconds = ? WHERE id = ?')->execute([$extra, $sid]);
+        db()->commit();
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+
+    $label = $student['nama_lengkap'] . ' (ujian #' . $examId . ')';
+    if ($action === 'add_time') {
+        auditLog('session_add_time', 'Menambah waktu ' . $menit . ' menit untuk ' . $label, 'session', $sid);
+        ok(['sisa_detik' => $newDeadline - $now], 'Waktu ditambah ' . $menit . ' menit.');
+    }
+    auditLog('session_reopen', 'Membuka lagi ujian untuk ' . $label . ' (' . $menit . ' menit)', 'session', $sid);
+    ok(['sisa_detik' => $newDeadline - $now], 'Ujian dibuka lagi selama ' . $menit . ' menit.');
+}
+
+method('GET');
 
 $examId = (int) ($_GET['exam_id'] ?? 0);
 if ($examId <= 0) {
@@ -33,7 +120,7 @@ $classFilter = $classIds ? ' AND st.class_id IN (' . implode(',', $classIds) . '
 
 $rows = db()->query("SELECT st.id AS student_id, u.id AS user_id, u.nama_lengkap, u.status AS user_status,
         st.nis, c.name AS kelas,
-        s.id AS session_id, s.status AS session_status, s.started_at, s.submitted_at,
+        s.id AS session_id, s.status AS session_status, s.started_at, s.submitted_at, s.extra_seconds,
         (SELECT COUNT(*) FROM exam_answers a WHERE a.session_id = s.id
             AND ((a.selected_option_ids IS NOT NULL AND a.selected_option_ids NOT IN ('', '[]'))
                  OR (a.answer_text IS NOT NULL AND TRIM(a.answer_text) <> ''))) AS terjawab,
@@ -66,7 +153,7 @@ foreach ($rows as $r) {
 
     $sisa = null;
     if ($status === 'mengerjakan') {
-        $sisa = max(0, sessionDeadline(['started_at' => $r['started_at']], $exam) - $now);
+        $sisa = max(0, sessionDeadline(['started_at' => $r['started_at'], 'extra_seconds' => $r['extra_seconds']], $exam) - $now);
     }
 
     $items[] = [
@@ -81,6 +168,7 @@ foreach ($rows as $r) {
         'submitted_at' => $r['submitted_at'],
         'terjawab' => (int) $r['terjawab'],
         'sisa_detik' => $sisa,
+        'tambahan_menit' => (int) round(((int) ($r['extra_seconds'] ?? 0)) / 60),
         'pelanggaran' => (int) $r['pelanggaran'],
         'pelanggaran_terakhir' => $r['pelanggaran_terakhir'],
         'can_manage' => canManageUser($user, (int) $r['user_id']),

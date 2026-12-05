@@ -408,6 +408,32 @@ function DataSiswa({ mode = 'overview' }) {
       const wsRekap = XLSX.utils.json_to_sheet(rekap)
       wsRekap['!cols'] = [{ wch: 32 }, { wch: 16 }, { wch: 10 }, ...displayedMapelNilai.map(() => ({ wch: 12 })), { wch: 10 }]
       XLSX.utils.book_append_sheet(wb, wsRekap, 'Rekap')
+
+      // Satu sheet per kelas (untuk wali kelas) + baris rata-rata kelas per mapel
+      const rata = (list) => {
+        const angka = list.filter((v) => typeof v === 'number')
+        return angka.length ? Math.round((angka.reduce((a, b) => a + b, 0) / angka.length) * 100) / 100 : ''
+      }
+      const perKelas = new Map()
+      rekap.forEach((row) => {
+        const k = row.Kelas || 'Tanpa Kelas'
+        if (!perKelas.has(k)) perKelas.set(k, [])
+        perKelas.get(k).push(row)
+      })
+      if (perKelas.size > 1 || displayedMapelNilai.length > 0) {
+        ;[...perKelas.keys()].sort((a, b) => String(a).localeCompare(String(b), 'id', { numeric: true })).forEach((kelas) => {
+          const list = perKelas.get(kelas).slice().sort((a, b) => String(a['Nama Lengkap']).localeCompare(String(b['Nama Lengkap'])))
+          const rows = list.map((r, i) => ({ No: i + 1, ...r }))
+          const ringkas = { No: '', 'Nama Lengkap': 'Rata-rata kelas', NIS: '', Kelas: '' }
+          displayedMapelNilai.forEach((m) => { ringkas[m] = rata(list.map((r) => r[m])) })
+          ringkas['Rata-rata'] = rata(list.map((r) => r['Rata-rata']))
+          rows.push({}, ringkas)
+          const ws = XLSX.utils.json_to_sheet(rows)
+          ws['!cols'] = [{ wch: 5 }, { wch: 32 }, { wch: 16 }, { wch: 10 }, ...displayedMapelNilai.map(() => ({ wch: 12 })), { wch: 10 }]
+          const name = `Kelas ${kelas}`.replace(/[\\/?*[\]:]/g, '').slice(0, 31)
+          if (!wb.SheetNames.includes(name)) XLSX.utils.book_append_sheet(wb, ws, name)
+        })
+      }
       const wsDetail = XLSX.utils.json_to_sheet(detail.length ? detail : [{ Keterangan: 'Belum ada hasil ujian' }])
       wsDetail['!cols'] = [{ wch: 32 }, { wch: 16 }, { wch: 10 }, { wch: 30 }, { wch: 18 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 20 }]
       XLSX.utils.book_append_sheet(wb, wsDetail, 'Detail')

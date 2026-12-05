@@ -155,3 +155,53 @@ function gradeSession(PDO $pdo, int $sessionId): array
         'status' => $status,
     ];
 }
+
+/**
+ * Hitung ulang hasil satu sesi dari poin jawaban. $markGraded=false: status sesi
+ * dibiarkan (dipakai koreksi per soal saat masih ada jawaban manual yang belum dinilai).
+ */
+function recomputeResult(PDO $pdo, int $sessionId, bool $markGraded = true): void
+{
+    $sess = $pdo->prepare('SELECT * FROM exam_sessions WHERE id = ? LIMIT 1');
+    $sess->execute([$sessionId]);
+    $session = $sess->fetch();
+    if (!$session) {
+        return;
+    }
+    $examId = (int) $session['exam_id'];
+
+    $totalPoin = (float) $pdo->query("SELECT COALESCE(SUM(poin_diperoleh),0) FROM exam_answers WHERE session_id = $sessionId")->fetchColumn();
+    $maxPoin = (float) $pdo->query("SELECT COALESCE(SUM(poin),0) FROM questions WHERE exam_id = $examId")->fetchColumn();
+
+    $jumlahBenar = (int) $pdo->query("SELECT COUNT(*) FROM exam_answers WHERE session_id = $sessionId AND is_correct = 1")->fetchColumn();
+    $jumlahSalah = (int) $pdo->query("SELECT COUNT(*) FROM exam_answers a JOIN questions q ON q.id = a.question_id
+        WHERE a.session_id = $sessionId AND a.is_correct = 0
+        AND ((a.selected_option_ids IS NOT NULL AND a.selected_option_ids != '[]' AND a.selected_option_ids != '') OR (a.answer_text IS NOT NULL AND a.answer_text != ''))")->fetchColumn();
+    $totalQ = (int) $pdo->query("SELECT COUNT(*) FROM questions WHERE exam_id = $examId")->fetchColumn();
+    $answeredQ = (int) $pdo->query("SELECT COUNT(*) FROM exam_answers WHERE session_id = $sessionId AND ((selected_option_ids IS NOT NULL AND selected_option_ids != '[]' AND selected_option_ids != '') OR (answer_text IS NOT NULL AND answer_text != ''))")->fetchColumn();
+    $jumlahKosong = max(0, $totalQ - $answeredQ);
+
+    $exam = $pdo->prepare('SELECT kkm FROM exams WHERE id = ? LIMIT 1');
+    $exam->execute([$examId]);
+    $kkm = (float) ($exam->fetchColumn() ?: 75);
+    // Nilai = jumlah poin yang diperoleh; ketuntasan memakai persentase poin terhadap KKM
+    $nilai = round($totalPoin, 2);
+    $status = nilaiStatus($totalPoin, $maxPoin, $kkm);
+
+    $existing = $pdo->prepare('SELECT id FROM exam_results WHERE session_id = ? LIMIT 1');
+    $existing->execute([$sessionId]);
+    $rid = $existing->fetchColumn();
+
+    if ($rid !== false) {
+        $pdo->prepare('UPDATE exam_results SET total_poin = ?, max_poin = ?, nilai = ?, kkm = ?, jumlah_benar = ?, jumlah_salah = ?, jumlah_kosong = ?, status = ?, updated_at = NOW() WHERE id = ?')
+            ->execute([$totalPoin, $maxPoin, $nilai, $kkm, $jumlahBenar, $jumlahSalah, $jumlahKosong, $status, (int) $rid]);
+    } else {
+        $pdo->prepare('INSERT INTO exam_results (session_id, exam_id, student_id, total_poin, max_poin, nilai, kkm, jumlah_benar, jumlah_salah, jumlah_kosong, status, published_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())')
+            ->execute([$sessionId, $examId, (int) $session['student_id'], $totalPoin, $maxPoin, $nilai, $kkm, $jumlahBenar, $jumlahSalah, $jumlahKosong, $status]);
+    }
+
+    if ($markGraded) {
+        $pdo->prepare("UPDATE exam_sessions SET status = 'graded' WHERE id = ?")->execute([$sessionId]);
+    }
+}

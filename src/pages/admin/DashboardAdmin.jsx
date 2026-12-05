@@ -123,6 +123,10 @@ function DashboardAdmin() {
       transitionNavigate(`/admin/pantau-ujian?exam=${exam.id}`)
       return
     }
+    if (isEnded(exam) && Number(exam.perlu_koreksi) > 0) {
+      transitionNavigate(`/admin/daftar-ujian/${exam.id}/koreksi`)
+      return
+    }
     const tab = exam.status === 'draft' ? 'pertanyaan' : 'jawaban'
     transitionNavigate(`/admin/daftar-ujian/${exam.id}?tab=${tab}`)
   }

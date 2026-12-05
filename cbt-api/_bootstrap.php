@@ -538,9 +538,10 @@ function examStartError(array $exam, int $studentId): ?string
 }
 
 /**
- * Batas akhir pengerjaan sesi (timestamp): durasi sejak mulai, dibatasi jam selesai ujian.
+ * Batas akhir pengerjaan sesi (timestamp): durasi sejak mulai, dibatasi jam selesai ujian,
+ * ditambah waktu tambahan yang diberikan pengawas (extra_seconds).
  */
-function sessionDeadline(array $session, array $exam): int
+function sessionBaseDeadline(array $session, array $exam): int
 {
     $started = strtotime((string) $session['started_at']) ?: time();
     $deadline = $started + ((int) $exam['durasi']) * 60;
@@ -549,6 +550,11 @@ function sessionDeadline(array $session, array $exam): int
         $deadline = min($deadline, $window[1]);
     }
     return $deadline;
+}
+
+function sessionDeadline(array $session, array $exam): int
+{
+    return sessionBaseDeadline($session, $exam) + (int) ($session['extra_seconds'] ?? 0);
 }
 
 // ---- Pembatasan percobaan login (berbasis file, tanpa tabel tambahan) ----
@@ -599,7 +605,7 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /**
  * Status ketuntasan: persentase poin yang diperoleh dibandingkan KKM (skala 0-100).
@@ -669,6 +675,10 @@ function ensureSchema(PDO $pdo, string $dbName): void
             $pdo->exec('ALTER TABLE exam_results MODIFY nilai DECIMAL(8,2) NOT NULL DEFAULT 0.00');
         }
         $pdo->exec('UPDATE exam_results SET nilai = total_poin');
+        // v5: tambahan waktu per sesi (diberikan pengawas dari halaman Pantau Ujian)
+        if (!$hasColumn('exam_sessions', 'extra_seconds')) {
+            $pdo->exec('ALTER TABLE exam_sessions ADD COLUMN extra_seconds INT UNSIGNED NOT NULL DEFAULT 0 AFTER remaining_seconds');
+        }
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {
         error_log('CBT schema migration error: ' . $e->getMessage());

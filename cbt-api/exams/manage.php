@@ -7,6 +7,34 @@ require __DIR__ . '/../_bootstrap.php';
 $user = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+if ($method === 'GET' && isset($_GET['deleted'])) {
+    // Ujian terhapus (dapat dipulihkan) — khusus pengelola
+    requireAdmin();
+    if (!isManager($user)) {
+        fail('Forbidden', 403);
+    }
+    $rows = db()->query("SELECT e.id, e.judul, e.tipe, e.tanggal, e.status, e.deleted_at, s.name AS mapel,
+               (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ')
+                  FROM exam_classes ec JOIN classes c ON c.id = ec.class_id WHERE ec.exam_id = e.id) AS kelas,
+               (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS jumlah_soal,
+               (SELECT COUNT(*) FROM exam_sessions es WHERE es.exam_id = e.id) AS jumlah_peserta
+        FROM exams e LEFT JOIN subjects s ON s.id = e.subject_id
+        WHERE e.deleted_at IS NOT NULL
+        ORDER BY e.deleted_at DESC, e.id DESC LIMIT 100")->fetchAll();
+    ok(array_map(fn ($r) => [
+        'id' => (int) $r['id'],
+        'judul' => $r['judul'],
+        'mapel' => $r['mapel'],
+        'tipe' => $r['tipe'],
+        'kelas' => $r['kelas'] ?? '',
+        'tanggal' => $r['tanggal'],
+        'status' => $r['status'],
+        'deleted_at' => $r['deleted_at'],
+        'jumlah_soal' => (int) $r['jumlah_soal'],
+        'jumlah_peserta' => (int) $r['jumlah_peserta'],
+    ], $rows), 'OK');
+}
+
 if ($method === 'GET') {
     $uid = (int) $user['id'];
     $studentId = $user['role'] === 'santri' ? (string) (studentIdForUser($uid) ?? 0) : '0';
@@ -89,6 +117,85 @@ if ($method === 'GET') {
     }
 
     ok($out, 'OK');
+}
+
+if ($method === 'POST' && input('action') === 'restore') {
+    // Pulihkan ujian yang terhapus — khusus pengelola
+    requireAdmin();
+    if (!isManager($user)) {
+        fail('Hanya Super Admin/Admin yang dapat memulihkan ujian.', 403);
+    }
+    $id = (int) input('id', 0);
+    $upd = db()->prepare('UPDATE exams SET deleted_at = NULL, updated_at = NOW() WHERE id = ? AND deleted_at IS NOT NULL');
+    $upd->execute([$id]);
+    if ($upd->rowCount() === 0) {
+        fail('Ujian terhapus tidak ditemukan.', 404);
+    }
+    auditLog('exam_restore', 'Memulihkan ujian #' . $id, 'exam', $id);
+    ok(['id' => $id], 'Ujian dipulihkan.');
+}
+
+if ($method === 'POST' && input('action') === 'duplicate') {
+    // Salin ujian beserta soal & opsinya sebagai draft baru (tanpa sesi/nilai)
+    requireAdmin();
+    $srcId = (int) input('id', 0);
+    if ($srcId <= 0) {
+        fail('id wajib diisi.');
+    }
+    requireExamAccess($user, $srcId);
+    $src = db()->prepare('SELECT * FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $src->execute([$srcId]);
+    $e = $src->fetch();
+    if (!$e) {
+        fail('Ujian tidak ditemukan.', 404);
+    }
+
+    $classIds = input('class_ids');
+    if (is_array($classIds)) {
+        $classIds = array_values(array_unique(array_filter(array_map('intval', $classIds))));
+    } else {
+        $classIds = array_map('intval', db()->query('SELECT class_id FROM exam_classes WHERE exam_id = ' . $srcId)->fetchAll(PDO::FETCH_COLUMN));
+    }
+    $tipe = trim((string) input('tipe', $e['tipe'])) ?: $e['tipe'];
+    $judul = trim((string) input('judul', '')) ?: $e['judul'];
+
+    db()->beginTransaction();
+    try {
+        db()->prepare('INSERT INTO exams (subject_id, semester_id, created_by, judul, tipe, deskripsi, durasi, tanggal, jam_mulai, jam_selesai, kkm, acak_soal, acak_opsi, status)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([
+                $e['subject_id'], activeSemesterId() ?: $e['semester_id'], $e['created_by'], $judul, $tipe, $e['deskripsi'],
+                $e['durasi'], $e['tanggal'], $e['jam_mulai'], $e['jam_selesai'], $e['kkm'], $e['acak_soal'], $e['acak_opsi'], 'draft',
+            ]);
+        $newId = (int) db()->lastInsertId();
+
+        $ec = db()->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)');
+        foreach ($classIds as $cid) {
+            $ec->execute([$newId, $cid]);
+        }
+
+        $qIns = db()->prepare('INSERT INTO questions (exam_id, tipe, pertanyaan, gambar, kunci_text, poin, urutan) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $oSel = db()->prepare('SELECT teks_opsi, gambar, is_correct, urutan FROM question_options WHERE question_id = ? ORDER BY urutan, id');
+        $oIns = db()->prepare('INSERT INTO question_options (question_id, teks_opsi, gambar, is_correct, urutan) VALUES (?, ?, ?, ?, ?)');
+        $qs = db()->prepare('SELECT * FROM questions WHERE exam_id = ? ORDER BY urutan, id');
+        $qs->execute([$srcId]);
+        $jumlah = 0;
+        foreach ($qs->fetchAll() as $q) {
+            $qIns->execute([$newId, $q['tipe'], $q['pertanyaan'], $q['gambar'], $q['kunci_text'], $q['poin'], $q['urutan']]);
+            $newQ = (int) db()->lastInsertId();
+            $oSel->execute([(int) $q['id']]);
+            foreach ($oSel->fetchAll() as $o) {
+                $oIns->execute([$newQ, $o['teks_opsi'], $o['gambar'], $o['is_correct'], $o['urutan']]);
+            }
+            $jumlah++;
+        }
+        db()->commit();
+    } catch (Throwable $ex) {
+        db()->rollBack();
+        fail('Gagal menduplikat ujian: ' . $ex->getMessage(), 500);
+    }
+    auditLog('exam_duplicate', 'Menduplikat ujian #' . $srcId . ' menjadi #' . $newId . ' (' . $jumlah . ' soal)', 'exam', $newId);
+    ok(['id' => $newId, 'jumlah_soal' => $jumlah], 'Ujian berhasil diduplikat.');
 }
 
 if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {

@@ -23,6 +23,64 @@ const formatSisa = (detik) => {
 // Ujian yang layak dipantau: aktif dan belum lewat jam selesai
 const isLive = (ex) => ex.status === 'aktif' && !(Number(ex.detik_menuju_selesai) < 0)
 
+// Dialog kecil: pilih berapa menit tambahan (untuk "Tambah waktu" atau "Buka lagi")
+function TimeDialog({ target, onClose, onConfirm, busy }) {
+  const [menit, setMenit] = useState(10)
+  const reopen = target.action === 'reopen'
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="judul-waktu" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-4" onClick={onClose}>
+      <form
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          onConfirm(menit)
+        }}
+        className="flex w-full max-w-md flex-col gap-4 rounded-2xl bg-primary p-6 shadow-xl"
+      >
+        <h2 id="judul-waktu" className="text-xl font-semibold">{reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
+        <p className="text-sm text-th-grey">
+          {reopen
+            ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban yang sudah ada tetap tersimpan, nilainya dihitung ulang setelah dikumpulkan kembali.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
+            : <>Sisa waktu <b className="text-ink">{target.row.nama}</b> ditambah. Layar santri ikut diperbarui dalam ±30 detik.</>}
+        </p>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm text-th-grey">{reopen ? 'Waktu mengerjakan' : 'Tambahan'}</legend>
+          <div className="flex flex-wrap gap-2">
+            {[5, 10, 15, 30].map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={menit === m}
+                onClick={() => setMenit(m)}
+                className={`h-10 min-w-16 cursor-pointer rounded-xl border px-3 text-sm font-medium ${menit === m ? 'border-th-blue-dark bg-th-blue/40 text-th-blue-darker' : 'border-line bg-primary text-th-grey hover:bg-page'}`}
+              >
+                {m} menit
+              </button>
+            ))}
+            <label className="flex h-10 items-center gap-2 rounded-xl border border-line px-3 text-sm text-th-grey">
+              Lainnya
+              <input
+                type="number"
+                min={1}
+                max={180}
+                value={menit}
+                onChange={(e) => setMenit(Math.max(1, Math.min(180, Number(e.target.value) || 1)))}
+                className="w-14 bg-transparent text-ink outline-none"
+              />
+            </label>
+          </div>
+        </fieldset>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="h-10 cursor-pointer rounded-xl border border-line px-4 text-sm text-th-grey hover:bg-page">Batal</button>
+          <button type="submit" disabled={busy} className="h-10 cursor-pointer rounded-xl border border-th-blue-dark bg-th-blue px-4 text-sm font-semibold text-th-blue-darker hover:brightness-95 disabled:cursor-wait disabled:opacity-50">
+            {busy ? 'Memproses...' : reopen ? `Buka lagi ${menit} menit` : `Tambah ${menit} menit`}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 function PantauUjian() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [exams, setExams] = useState(null)
@@ -33,6 +91,7 @@ function PantauUjian() {
   const [updatedAt, setUpdatedAt] = useState(null)
   const [busyId, setBusyId] = useState(null)
   const [notice, setNotice] = useState('')
+  const [timeTarget, setTimeTarget] = useState(null) // { row, action: 'add_time' | 'reopen' }
 
   const examId = Number(searchParams.get('exam')) || null
   // Data ujian sebelumnya tidak ditampilkan saat berpindah ujian
@@ -97,6 +156,26 @@ function PantauUjian() {
     }
   }
 
+  const handleTime = async (menit) => {
+    const { row, action } = timeTarget
+    setBusyId(row.user_id)
+    try {
+      const res = await apiRequest('/exams/monitor.php', {
+        method: 'POST',
+        body: { action, exam_id: examId, student_id: row.student_id, menit },
+      })
+      setNotice(`${row.nama}: ${res.message}`)
+      setTimeout(() => setNotice(''), 6000)
+      setTimeTarget(null)
+      await load()
+    } catch (err) {
+      setNotice(err.message || 'Gagal memproses.')
+      setTimeTarget(null)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase()
     return (data?.santri || [])
@@ -108,6 +187,8 @@ function PantauUjian() {
   const totalSoal = data?.total_soal || 0
   const ringkas = data?.ringkasan || {}
   const total = (data?.santri || []).length
+  const examAktif = data?.exam.status === 'aktif'
+  const actionClass = 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-primary px-3 text-xs font-medium text-th-grey hover:bg-page'
 
   return (
     <>
@@ -235,7 +316,12 @@ function PantauUjian() {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 tabular-nums">{r.status === 'mengerjakan' ? formatSisa(r.sisa_detik) : '–'}</td>
+                        <td className="px-4 py-3 tabular-nums">
+                          {r.status === 'mengerjakan' ? formatSisa(r.sisa_detik) : '–'}
+                          {r.status === 'mengerjakan' && r.tambahan_menit > 0 && (
+                            <span className="ml-2 text-xs text-th-grey">+{r.tambahan_menit} mnt</span>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           {r.pelanggaran > 0 ? (
                             <span title={r.pelanggaran_terakhir || ''} className="inline-flex items-center gap-1 text-th-rose-darker">
@@ -247,7 +333,18 @@ function PantauUjian() {
                             <span className="text-th-offgrey">0</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                          {examAktif && r.status === 'mengerjakan' && (
+                            <button type="button" onClick={() => setTimeTarget({ row: r, action: 'add_time' })} className={actionClass}>
+                              <i className="fi fi-rr-alarm-plus" aria-hidden="true" /> Waktu
+                            </button>
+                          )}
+                          {examAktif && r.session_status && r.session_status !== 'in_progress' && (r.status !== 'tersuspend' || r.can_manage) && (
+                            <button type="button" onClick={() => setTimeTarget({ row: r, action: 'reopen' })} className={actionClass}>
+                              <i className="fi fi-rr-rotate-right" aria-hidden="true" /> Buka lagi
+                            </button>
+                          )}
                           {r.status === 'tersuspend' && r.can_manage && (
                             <button
                               type="button"
@@ -262,6 +359,7 @@ function PantauUjian() {
                           {r.status === 'tersuspend' && !r.can_manage && (
                             <span className="text-xs text-th-grey">Hubungi admin</span>
                           )}
+                          </div>
                         </td>
                       </tr>
                     )
@@ -271,6 +369,15 @@ function PantauUjian() {
             </div>
           )}
         </div>
+      )}
+
+      {timeTarget && (
+        <TimeDialog
+          target={timeTarget}
+          busy={busyId === timeTarget.row.user_id}
+          onClose={() => setTimeTarget(null)}
+          onConfirm={handleTime}
+        />
       )}
     </>
   )

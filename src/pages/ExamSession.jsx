@@ -423,6 +423,20 @@ export default function ExamSession() {
     return () => clearInterval(timer)
   }, [phase])
 
+  // Sinkronkan sisa waktu dengan server tiap 30 detik (tambahan waktu dari pengawas langsung terlihat)
+  useEffect(() => {
+    if (phase !== 'ready' || isAdminPreview || !sessionId) return
+    const sync = setInterval(() => {
+      apiRequest(`/sessions/time.php?session_id=${sessionId}`)
+        .then((res) => {
+          const sisa = Number(res.data?.remaining_seconds)
+          if (res.data?.status === 'in_progress' && Number.isFinite(sisa)) setTimeLeft(sisa)
+        })
+        .catch(() => {})
+    }, 30000)
+    return () => clearInterval(sync)
+  }, [phase, isAdminPreview, sessionId])
+
   const formatMinute = (seconds) => {
     const m = Math.floor(seconds / 60)
     return String(m).padStart(2, '0')

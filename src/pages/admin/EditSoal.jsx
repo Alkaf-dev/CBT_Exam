@@ -711,6 +711,13 @@
               </div>
               <button
                 type="button"
+                onClick={() => transitionNavigate(`/admin/daftar-ujian/${examId}/koreksi`)}
+                className="ml-auto flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-th-grey hover:bg-page"
+              >
+                <i className="fi fi-rr-list-check" aria-hidden="true" /> Koreksi per Soal
+              </button>
+              <button
+                type="button"
                 aria-label="Hapus jawaban santri"
                 onClick={clearStudentAnswers}
                 className="text-lg text-th-grey hover:text-th-rose-darker cursor-pointer"

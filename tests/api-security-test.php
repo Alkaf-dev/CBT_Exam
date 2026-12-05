@@ -225,6 +225,62 @@ try {
     check('Simpan ulang soal ditolak bila sudah ada peserta (jawaban aman)', $st === 409 && $answersBefore > 0 && $answersAfter === $answersBefore, "status $st, jawaban $answersBefore -> $answersAfter");
     [$st] = http('DELETE', "$base/exams/questions.php?id=$qid", null, $a);
     check('Hapus soal ditolak bila sudah ada peserta', $st === 409, "status $st");
+
+    echo PHP_EOL . "Koreksi per soal, tambah waktu, duplikat & pulihkan" . PHP_EOL;
+    $esaiId = (int) $pdo->query("SELECT id FROM questions WHERE exam_id = $examOpen AND tipe = 'esai'")->fetchColumn();
+    $pdo->prepare('UPDATE exam_answers SET answer_text = ?, graded_by = NULL WHERE session_id = ? AND question_id = ?')->execute(['Jawaban esai santri', $sessionId, $esaiId]);
+    [$st, $res] = http('GET', "$base/sessions/grading.php?exam_id=$examOpen", null, $a);
+    $soalEsai = array_values(array_filter($res['data']['soal'] ?? [], fn($q) => (int) $q['id'] === $esaiId))[0] ?? [];
+    check('Koreksi per soal menampilkan jawaban esai yang belum dinilai', $st === 200 && ($soalEsai['belum_dinilai'] ?? 0) === 1 && ($soalEsai['jawaban'][0]['jawaban'] ?? '') === 'Jawaban esai santri', "status $st");
+    [$st] = http('POST', "$base/sessions/grading.php", ['exam_id' => $examOpen, 'question_id' => $esaiId, 'grades' => [['session_id' => $sessionId, 'poin' => 50]]], $g);
+    check('Guru tidak bisa mengoreksi ujian milik orang lain', $st === 403, "status $st");
+    [$st] = http('GET', "$base/sessions/grading.php?exam_id=$examOpen", null, $s);
+    check('Santri tidak bisa membuka koreksi', $st === 403, "status $st");
+    [$st] = http('POST', "$base/sessions/grading.php", ['exam_id' => $examOpen, 'question_id' => $esaiId, 'grades' => [['session_id' => $sessionId, 'poin' => 50]]], $a);
+    $poinEsai = (float) $pdo->query("SELECT poin_diperoleh FROM exam_answers WHERE session_id = $sessionId AND question_id = $esaiId")->fetchColumn();
+    $hasil = $pdo->query("SELECT r.nilai, s.status FROM exam_results r JOIN exam_sessions s ON s.id = r.session_id WHERE r.session_id = $sessionId")->fetch();
+    check('Nilai esai dibatasi poin maksimal & hasil dihitung ulang', $st === 200 && $poinEsai === 30.0 && (float) ($hasil['nilai'] ?? 0) === 40.0 && ($hasil['status'] ?? '') === 'graded', "status $st, poin $poinEsai, nilai " . ($hasil['nilai'] ?? '-'));
+
+    [$st] = http('POST', "$base/exams/monitor.php", ['action' => 'add_time', 'exam_id' => $examOpen, 'student_id' => $studentId, 'menit' => 5], $a);
+    check('Tambah waktu ditolak untuk santri yang sudah mengumpulkan', $st === 409, "status $st");
+    [$st] = http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examOpen, 'student_id' => $studentId, 'menit' => 15], $s);
+    check('Santri tidak bisa membuka lagi ujian', $st === 403, "status $st");
+    [$st, $res] = http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examOpen, 'student_id' => $studentId, 'menit' => 15], $a);
+    $sess = $pdo->query("SELECT status FROM exam_sessions WHERE id = $sessionId")->fetchColumn();
+    $sisaResult = (int) $pdo->query("SELECT COUNT(*) FROM exam_results WHERE session_id = $sessionId")->fetchColumn();
+    check('Buka lagi: sesi aktif kembali dengan sisa waktu 15 menit', $st === 200 && $sess === 'in_progress' && $sisaResult === 0 && abs(($res['data']['sisa_detik'] ?? 0) - 900) <= 5, "status $st, sesi $sess, sisa " . ($res['data']['sisa_detik'] ?? '-'));
+    [$st, $res] = http('POST', "$base/exams/monitor.php", ['action' => 'add_time', 'exam_id' => $examOpen, 'student_id' => $studentId, 'menit' => 5], $a);
+    [$st2, $res2] = http('GET', "$base/sessions/time.php?session_id=$sessionId", null, $s);
+    check('Tambah waktu 5 menit terlihat oleh santri', $st === 200 && $st2 === 200 && abs(($res2['data']['remaining_seconds'] ?? 0) - 1200) <= 5, "status $st/$st2, sisa " . ($res2['data']['remaining_seconds'] ?? '-'));
+    [$st] = http('POST', "$base/sessions/save_answer.php", ['session_id' => $sessionId, 'question_id' => $qid, 'selected_option_ids' => [$correctOpt]], $s);
+    check('Setelah dibuka lagi santri bisa menyimpan jawaban', $st === 200, "status $st");
+    [$st] = http('GET', "$base/sessions/time.php?session_id=$sessionId", null, $g);
+    check('Sisa waktu sesi santri lain tidak bisa dibaca', $st === 403, "status $st");
+    gradeSession($pdo, $sessionId); // kembalikan ke keadaan "sudah dikumpulkan"
+
+    [$st] = http('POST', "$base/exams/manage.php", ['action' => 'duplicate', 'id' => $examOpen], $g);
+    check('Guru tidak bisa menduplikat ujian milik orang lain', $st === 403, "status $st");
+    [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'duplicate', 'id' => $examOpen, 'class_ids' => [$classB], 'tipe' => 'SAS'], $a);
+    $dupId = (int) ($res['data']['id'] ?? 0);
+    if ($dupId > 0) {
+        $created['exams'][] = $dupId;
+    }
+    $dup = $pdo->query("SELECT status, tipe, (SELECT COUNT(*) FROM questions WHERE exam_id = $dupId) AS soal,
+        (SELECT COUNT(*) FROM question_options o JOIN questions q ON q.id = o.question_id WHERE q.exam_id = $dupId) AS opsi,
+        (SELECT COUNT(*) FROM exam_sessions WHERE exam_id = $dupId) AS sesi,
+        (SELECT GROUP_CONCAT(class_id) FROM exam_classes WHERE exam_id = $dupId) AS kelas FROM exams WHERE id = $dupId")->fetch();
+    $opsiAsal = (int) $pdo->query("SELECT COUNT(*) FROM question_options o JOIN questions q ON q.id = o.question_id WHERE q.exam_id = $examOpen")->fetchColumn();
+    check('Duplikat ujian menyalin soal & opsi sebagai draft untuk kelas baru', $st === 200 && $dup && $dup['status'] === 'draft' && $dup['tipe'] === 'SAS' && (int) $dup['soal'] === 2 && (int) $dup['opsi'] === $opsiAsal && (int) $dup['sesi'] === 0 && $dup['kelas'] === (string) $classB, "status $st");
+
+    http('DELETE', "$base/exams/manage.php?id=$dupId", null, $a);
+    [$st, $res] = http('GET', "$base/exams/manage.php?deleted=1", null, $a);
+    check('Ujian terhapus muncul di daftar pulihkan', $st === 200 && in_array($dupId, array_map(fn($r) => (int) $r['id'], $res['data'] ?? []), true), "status $st");
+    [$st] = http('GET', "$base/exams/manage.php?deleted=1", null, $g);
+    [$st2] = http('POST', "$base/exams/manage.php", ['action' => 'restore', 'id' => $dupId], $g);
+    check('Guru tidak bisa melihat/memulihkan ujian terhapus', $st === 403 && $st2 === 403, "status $st/$st2");
+    [$st] = http('POST', "$base/exams/manage.php", ['action' => 'restore', 'id' => $dupId], $a);
+    $delAt = $pdo->query("SELECT deleted_at FROM exams WHERE id = $dupId")->fetchColumn();
+    check('Admin bisa memulihkan ujian terhapus', $st === 200 && $delAt === null, "status $st");
     [$st, $res] = http('POST', "$base/academic/master.php", ['type' => 'subject', 'kode' => substr($tag, -8), 'name' => "Mapel baru $tag"], $a);
     $newSubject = (int) ($res['data']['id'] ?? 0);
     if ($newSubject > 0) {

@@ -8,6 +8,7 @@ import { useTransitionNavigate } from '../../context/TransitionContext'
 import { apiRequest } from '../../api/client'
 import { useCBTStore } from '../../data/store/useCBTStore'
 import { isManagerRole } from '../../data/roles'
+import { exportNilaiUjian } from '../../utils/exportNilai'
 
 const inputClassName =
   'h-10 w-full rounded-lg border-[1.2px] border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey'
@@ -477,6 +478,75 @@ function ExamActivationDialog({ exam, onClose, onSaved }) {
   )
 }
 
+// Duplikat ujian: salin soal ke ujian draft baru, bisa langsung untuk kelas/tipe lain
+function DuplicateExamDialog({ exam, classes, onClose, onDone }) {
+  const firstKelas = String(exam.kelas || '').split(',')[0].trim()
+  const [classId, setClassId] = useState(() => String(classes.find((c) => c.name === firstKelas)?.id || ''))
+  const [tipe, setTipe] = useState(exam.tipe || 'STS')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleSave = async (event) => {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      const res = await apiRequest('/exams/manage.php', {
+        method: 'POST',
+        body: { action: 'duplicate', id: exam.id, tipe, ...(classId ? { class_ids: [Number(classId)] } : {}) },
+      })
+      const kelas = classes.find((c) => String(c.id) === classId)?.name
+      onDone(res.data.id, `Ujian diduplikat (${res.data.jumlah_soal} soal) menjadi draft baru: ${[exam.mapel || exam.judul, tipe, kelas && `Kelas ${kelas}`].filter(Boolean).join(' · ')}.`)
+    } catch (err) {
+      setError(err.message || 'Gagal menduplikat ujian.')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-sm"
+      onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}
+    >
+      <CardUni role="dialog" aria-modal="true" aria-labelledby="duplicate-title" className="h-max w-full max-w-md p-0 shadow-xl">
+        <form onSubmit={handleSave}>
+          <header className="border-b border-line px-6 py-4">
+            <h2 id="duplicate-title" className="text-lg font-medium">Duplikat Ujian</h2>
+            <p className="text-sm text-th-grey">
+              {exam.mapel || exam.judul}{exam.kelas ? ` · Kelas ${exam.kelas}` : ''} · {exam.tipe} · {Number(exam.jumlah_soal) || 0} soal
+            </p>
+          </header>
+          <div className="flex flex-col gap-4 p-6">
+            <p className="text-sm text-th-grey">
+              Semua soal disalin ke ujian <b className="text-ink">draft</b> baru. Jawaban dan nilai santri tidak ikut disalin.
+            </p>
+            <label className="flex flex-col gap-2 text-sm text-th-grey">
+              Untuk kelas
+              <select value={classId} onChange={(e) => setClassId(e.target.value)} className={inputClassName}>
+                {!classId && <option value="">Sama seperti asal</option>}
+                {classes.map((c) => <option key={c.id} value={c.id}>Kelas {c.name}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-sm text-th-grey">
+              Tipe ujian
+              <select value={tipe} onChange={(e) => setTipe(e.target.value)} className={inputClassName}>
+                <option value="STS">STS</option>
+                <option value="SAS">SAS</option>
+                <option value="UH">UH</option>
+              </select>
+            </label>
+            {error && <p role="alert" className="text-sm text-th-rose-darker">{error}</p>}
+          </div>
+          <footer className="flex gap-2 border-t border-line px-6 py-4">
+            <ButtonUni type="button" onClick={onClose} disabled={saving} className="flex-1 border border-line bg-transparent text-th-grey">Batal</ButtonUni>
+            <ButtonUni type="submit" disabled={saving} className="flex-[2] bg-th-blue text-th-blue-darker">{saving ? 'Menyalin...' : 'Duplikat'}</ButtonUni>
+          </footer>
+        </form>
+      </CardUni>
+    </div>
+  )
+}
+
 // ---------- Alur ujian: Soal -> Aktivasi -> Berlangsung -> Koreksi -> Nilai ----------
 const isEnded = (ex) => ex.status === 'selesai' || (ex.status === 'aktif' && Number(ex.detik_menuju_selesai) < 0)
 
@@ -530,7 +600,7 @@ function ExamStepper({ exam }) {
   )
 }
 
-function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete }) {
+function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete, onKoreksi, onDuplicate, onExport }) {
   const stage = stageOf(exam)
   const adaSoal = Number(exam.jumlah_soal) > 0
   const terjadwal = stage === 'berlangsung' && Number(exam.detik_menuju_mulai) > 0
@@ -551,12 +621,13 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
     primary = { label: 'Pantau', icon: 'fi-rr-screen', run: () => onMonitor(exam) }
     if (terjadwal) note = 'Belum dimulai'
   } else if (stage === 'koreksi') {
-    primary = { label: `Koreksi ${exam.perlu_koreksi} Jawaban`, icon: 'fi-rr-pen-clip', run: () => onOpen(exam, 'jawaban') }
+    primary = { label: `Koreksi ${exam.perlu_koreksi} Jawaban`, icon: 'fi-rr-pen-clip', run: () => onKoreksi(exam) }
   } else {
     primary = { label: 'Lihat Hasil', icon: 'fi-rr-chart-histogram', run: () => onOpen(exam, 'jawaban') }
   }
 
   const secondaryClass = 'flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page'
+  const iconClass = 'flex size-10 cursor-pointer items-center justify-center rounded-xl border border-line bg-primary text-th-grey hover:bg-page hover:text-ink'
 
   return (
     <CardUni className="flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -577,7 +648,7 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {stage === 'berlangsung' && Number(exam.perlu_koreksi) > 0 && (
-          <button type="button" onClick={() => onOpen(exam, 'jawaban')} className={secondaryClass}>
+          <button type="button" onClick={() => onKoreksi(exam)} className={secondaryClass}>
             <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Koreksi ({exam.perlu_koreksi})
           </button>
         )}
@@ -596,6 +667,26 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
             <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Soal
           </button>
         )}
+        {(stage === 'koreksi' || stage === 'selesai') && (
+          <button
+            type="button"
+            onClick={() => onExport(exam)}
+            aria-label={`Unduh nilai ${exam.mapel || exam.judul} ke Excel`}
+            title="Unduh nilai (Excel)"
+            className={iconClass}
+          >
+            <i className="fi fi-rr-file-export" aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onDuplicate(exam)}
+          aria-label={`Duplikat ujian ${exam.mapel || exam.judul}`}
+          title="Duplikat ujian (salin soal)"
+          className={iconClass}
+        >
+          <i className="fi fi-rr-copy-alt" aria-hidden="true" />
+        </button>
         {onDelete && (
           <button
             type="button"
@@ -631,6 +722,9 @@ function DaftarUjian() {
   })
   const [activationTarget, setActivationTarget] = useState(null)
   const [notice, setNotice] = useState('')
+  const [undoExam, setUndoExam] = useState(null) // ujian yang baru dihapus (bisa diurungkan)
+  const [duplicateTarget, setDuplicateTarget] = useState(null)
+  const [deletedExams, setDeletedExams] = useState(null) // null = belum dibuka
   const [showAllExams, setShowAllExams] = useState(false)
   const [exams, setExams] = useState([])
   const [subjects, setSubjects] = useState([])
@@ -713,10 +807,45 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
       await apiRequest(`/exams/manage.php?id=${exam.id}`, { method: 'DELETE' })
       setExams((prev) => prev.filter((e) => e.id !== exam.id))
       setNotice(`Ujian "${nama}" dihapus.`)
+      setUndoExam(exam)
+      if (deletedExams) loadDeleted()
     } catch (err) {
+      setUndoExam(null)
       setNotice(err?.message || 'Gagal menghapus ujian.')
     }
   }
+
+  const loadDeleted = () => apiRequest('/exams/manage.php?deleted=1')
+    .then((res) => setDeletedExams(res.data || []))
+    .catch(() => setDeletedExams([]))
+
+  const restoreExam = async (exam) => {
+    try {
+      await apiRequest('/exams/manage.php', { method: 'POST', body: { action: 'restore', id: exam.id } })
+      setUndoExam(null)
+      setNotice(`Ujian "${[exam.mapel || exam.judul, exam.tipe].filter(Boolean).join(' · ')}" dipulihkan.`)
+      setTimeout(() => setNotice(''), 5000)
+      await loadData()
+      if (deletedExams) loadDeleted()
+    } catch (err) {
+      setNotice(err?.message || 'Gagal memulihkan ujian.')
+    }
+  }
+
+  const [exportingId, setExportingId] = useState(null)
+  const exportExam = async (exam) => {
+    if (exportingId) return
+    setExportingId(exam.id)
+    try {
+      await exportNilaiUjian(exam)
+    } catch (err) {
+      setNotice(err?.message || 'Gagal mengunduh nilai.')
+    } finally {
+      setExportingId(null)
+    }
+  }
+
+  const openKoreksi = (exam) => transitionNavigate(`/admin/daftar-ujian/${exam.id}/koreksi`)
 
   const openMonitor = (exam) => transitionNavigate(`/admin/pantau-ujian?exam=${exam.id}`)
 
@@ -795,7 +924,21 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
         />
       </div>
 
-      {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
+      {notice && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">
+          <span>{notice}</span>
+          <span className="flex items-center gap-3">
+            {undoExam && (
+              <button type="button" onClick={() => restoreExam(undoExam)} className="flex cursor-pointer items-center gap-1.5 font-semibold underline underline-offset-2">
+                <i className="fi fi-rr-undo text-xs" aria-hidden="true" /> Urungkan
+              </button>
+            )}
+            <button type="button" aria-label="Tutup pemberitahuan" onClick={() => { setNotice(''); setUndoExam(null) }} className="cursor-pointer text-th-grey hover:text-ink">
+              <i className="fi fi-rr-cross-small" aria-hidden="true" />
+            </button>
+          </span>
+        </div>
+      )}
 
       {groups.map((g) => {
         // Tanpa filter status: kelompok kosong disembunyikan (kecuali "berlangsung"), Selesai dipotong 4
@@ -818,6 +961,9 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
                       onActivate={setActivationTarget}
                       onMonitor={openMonitor}
                       onDelete={isSuperAdmin ? deleteExam : undefined}
+                      onKoreksi={openKoreksi}
+                      onDuplicate={setDuplicateTarget}
+                      onExport={exportExam}
                     />
                   </li>
                 ))}
@@ -840,6 +986,57 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
 
       {filteredExams.length === 0 && (
         <p className="text-sm text-th-grey">Tidak ada ujian yang cocok dengan filter. Klik "Buat Soal Ujian" untuk membuat ujian baru.</p>
+      )}
+
+      {isSuperAdmin && (
+        <section aria-labelledby="judul-terhapus" className="flex flex-col gap-3 border-t border-line pt-6">
+          <button
+            type="button"
+            aria-expanded={deletedExams !== null}
+            onClick={() => (deletedExams === null ? loadDeleted() : setDeletedExams(null))}
+            className="flex w-fit cursor-pointer items-center gap-2 text-sm text-th-grey hover:text-ink"
+          >
+            <i className="fi fi-rr-trash-restore" aria-hidden="true" />
+            <span id="judul-terhapus">Ujian Terhapus</span>
+            <i className={`fi ${deletedExams === null ? 'fi-rr-angle-small-down' : 'fi-rr-angle-small-up'} text-xs`} aria-hidden="true" />
+          </button>
+          {deletedExams !== null && (
+            deletedExams.length === 0 ? (
+              <p className="text-sm text-th-grey">Tidak ada ujian yang terhapus.</p>
+            ) : (
+              <ul className="flex flex-col overflow-hidden rounded-2xl border border-line bg-primary">
+                {deletedExams.map((ex) => (
+                  <li key={ex.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 last:border-b-0">
+                    <span className="flex flex-col">
+                      <span className="font-medium">{[ex.mapel || ex.judul, ex.tipe, ex.kelas && `Kelas ${ex.kelas}`].filter(Boolean).join(' · ')}</span>
+                      <span className="text-xs text-th-grey">
+                        {ex.jumlah_soal} soal{ex.jumlah_peserta > 0 ? ` · ${ex.jumlah_peserta} peserta` : ''} · dihapus {new Date(String(ex.deleted_at).replace(' ', 'T')).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </span>
+                    <button type="button" onClick={() => restoreExam(ex)} className="flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-th-grey hover:bg-page">
+                      <i className="fi fi-rr-undo" aria-hidden="true" /> Pulihkan
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          )}
+        </section>
+      )}
+
+      {duplicateTarget && (
+        <DuplicateExamDialog
+          exam={duplicateTarget}
+          classes={classes}
+          onClose={() => setDuplicateTarget(null)}
+          onDone={(_newId, message) => {
+            setDuplicateTarget(null)
+            setUndoExam(null)
+            setNotice(message)
+            setStatusFilter('Semua')
+            loadData()
+          }}
+        />
       )}
 
       {activationTarget && (

@@ -206,6 +206,7 @@ CREATE TABLE `exam_sessions` (
   `started_at` datetime NOT NULL,
   `submitted_at` datetime DEFAULT NULL,
   `remaining_seconds` int(10) UNSIGNED DEFAULT NULL,
+  `extra_seconds` int(10) UNSIGNED NOT NULL DEFAULT 0,
   `status` enum('in_progress','submitted','graded','expired') NOT NULL DEFAULT 'in_progress'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

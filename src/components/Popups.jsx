@@ -28,6 +28,11 @@ function StartExamButton({ examId, onStart }) {
         if (!aktif) return
         const e = (res.data || []).find((x) => Number(x.id) === Number(examId))
         const t = Date.now()
+        // Sesi yang masih berjalan (mis. dibuka lagi / diberi tambahan waktu) selalu boleh dilanjutkan
+        if (e?.session_status === 'in_progress') {
+          setJadwal({ bebas: true, lanjut: true })
+          return
+        }
         setJadwal(e && e.detik_menuju_mulai !== null && e.detik_menuju_mulai !== undefined
           ? { mulai: t + e.detik_menuju_mulai * 1000, selesai: t + e.detik_menuju_selesai * 1000 }
           : { bebas: true })
@@ -47,7 +52,7 @@ function StartExamButton({ examId, onStart }) {
   if (!jadwal.bebas && now > jadwal.selesai) {
     return <ButtonUni disabled className={base}>Waktu ujian sudah berakhir</ButtonUni>
   }
-  return <ButtonUni onClick={onStart} className={base}>Mulai Ujian</ButtonUni>
+  return <ButtonUni onClick={onStart} className={base}>{jadwal.lanjut ? 'Lanjutkan Ujian' : 'Mulai Ujian'}</ButtonUni>
 }
 
 export default function StartExamPopup({ onStartExam }) {
