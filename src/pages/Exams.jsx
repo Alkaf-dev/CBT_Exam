@@ -13,7 +13,6 @@ function Exams() {
   const [searchQuery, setSearchQuery] = useState('')
   const [tipeFilter, setTipeFilter] = useState('Semua')
   const [showSelesai, setShowSelesai] = useState(false)
-  const [showRemedial, setShowRemedial] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [examsData, setExamsData] = useState([])
   const [resultsData, setResultsData] = useState([])
@@ -39,7 +38,6 @@ function Exams() {
       kelas: userData?.kelas || 'XII',
       status: sudahDikerjakan ? 'selesai' : exam.status,
       hasil,
-      isRemedial: hasil?.status === 'remedial',
     }
   })
 
@@ -52,20 +50,14 @@ function Exams() {
     const matchTipe = tipeFilter === 'Semua' || exam.tipe === tipeFilter
 
     // Checkbox: kalau tidak ada yang dicentang → tampilkan semua status
-    const noStatusFilter = !showSelesai && !showRemedial
-    const matchStatus =
-      noStatusFilter ||
-      (showSelesai && exam.status === 'selesai') || // ujian remedial otomatis termasuk (statusnya memang selesai)
-      (showRemedial && exam.isRemedial)
+    const matchStatus = !showSelesai || exam.status === 'selesai'
 
     return matchSearch && matchTipe && matchStatus
   })
 
   // Memisahkan kategori ujian
   const activeExams = filteredExams.filter((exam) => exam.status === 'aktif')
-  const otherExams = filteredExams
-    .filter((exam) => exam.status !== 'aktif')
-    .sort((a, b) => Number(a.isRemedial) - Number(b.isRemedial))
+  const otherExams = filteredExams.filter((exam) => exam.status !== 'aktif')
 
   // Trigger aksi ketika tombol di kartu ujian diklik
   const handleExamAction = (exam) => {
@@ -104,7 +96,6 @@ function Exams() {
 
           <div className="flex gap-4 pl-1">
             <FilterCheckbox label="Selesai" checked={showSelesai} onChange={setShowSelesai} />
-            <FilterCheckbox label="Remedial" checked={showRemedial} onChange={setShowRemedial} />
           </div>
         </div>
       </div>

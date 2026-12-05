@@ -8,16 +8,15 @@ import { apiRequest } from '../api/client'
 import { useCBTStore } from '../data/store/useCBTStore'
 
 
-// Nilai = poin yang diperoleh; persen (poin / poin maksimal) hanya untuk tinggi grafik & garis KKM
+// Nilai = poin yang diperoleh, apa adanya; persen (poin / poin maksimal) hanya untuk tinggi batang grafik
 const toNilaiItem = (mapel, r) => {
-  if (!r) return { mapel, nilai: null, persen: 0, tuntas: false }
+  if (!r) return { mapel, nilai: null, persen: 0 }
   const nilai = Number(r.nilai)
   const maks = Number(r.max_poin)
   return {
     mapel,
     nilai,
     persen: maks > 0 ? (Number(r.total_poin ?? nilai) / maks) * 100 : 0,
-    tuntas: r.status === 'lulus',
   }
 }
 
@@ -57,8 +56,8 @@ function RekapUjian({ student, onBack }) {
     : resultsByType.map((r) => toNilaiItem(r.mapel, r))
 
   const hasilTersedia = nilaiMapel.some((item) => item.nilai !== null)
-  const lulus = nilaiMapel.filter((item) => item.nilai !== null && item.tuntas).length
-  const remedial = nilaiMapel.filter((item) => item.nilai !== null && !item.tuntas).length
+  const sudahDinilai = nilaiMapel.filter((item) => item.nilai !== null).length
+  const belumDinilai = nilaiMapel.length - sudahDinilai
   const nilaiTersedia = nilaiMapel.filter((item) => item.nilai !== null)
   const rataRata = nilaiTersedia.length
     ? Math.round((nilaiTersedia.reduce((total, item) => total + item.nilai, 0) / nilaiTersedia.length) * 100) / 100
@@ -141,16 +140,10 @@ function RekapUjian({ student, onBack }) {
             aria-label={`Grafik nilai ${jenisUjian}: ${hasilTersedia ? `${nilaiMapel.length} mata pelajaran` : 'belum ada hasil'}`}
           >
             <div className="relative flex min-h-0 flex-1 items-end gap-3 pl-10">
-              <div
-                className="absolute left-0 right-0 z-20 border-t-[1.2px] border-th-blue"
-                style={{ bottom: '64%' }}
-              >
-                <span className="absolute -top-6 left-0 text-[10px] font-medium">KKM</span>
-              </div>
               {nilaiMapel.map((item) => {
                 const tinggiBatang = item.nilai === null
                   ? 8
-                  : Math.max(8, item.persen * 1.6 - 60)
+                  : Math.max(8, item.persen)
 
                 return (
                   <div
@@ -163,9 +156,7 @@ function RekapUjian({ student, onBack }) {
                         className={`w-full rounded-full ${
                           item.nilai === null
                             ? 'bg-th-offgrey'
-                            : item.tuntas
-                            ? 'border border-th-blue-dark bg-linear-180 from-th-blue to-th-blue-dark'
-                            : 'border border-th-rose-dark bg-linear-180 from-th-rose to-th-rose-dark'
+                            : 'border border-th-blue-dark bg-linear-180 from-th-blue to-th-blue-dark'
                         }`}
                         style={{ height: `${tinggiBatang}%` }}
                       />
@@ -195,15 +186,15 @@ function RekapUjian({ student, onBack }) {
             </p>
           </CardUni>
           <CardUni className="h-full rounded-r-none p-6 border-x-[1.2px] border-line">
-            <p className="text-xl font-medium text-th-gray">Lulus</p>
+            <p className="text-xl font-medium text-th-gray">Sudah Dinilai</p>
             <p className="mt-auto bg-linear-180 from-th-blue to-th-blue-dark bg-clip-text text-8xl font-semibold leading-none text-transparent">
-              {lulus}
+              {sudahDinilai}
             </p>
           </CardUni>
           <CardUni className="h-full rounded-l-none p-6">
-            <p className="text-xl font-medium text-th-gray">Remedial</p>
+            <p className="text-xl font-medium text-th-gray">Belum Dinilai</p>
             <p className="mt-auto bg-linear-180 from-th-rose to-th-rose-dark bg-clip-text text-8xl font-semibold leading-none text-transparent">
-              {remedial}
+              {belumDinilai}
             </p>
           </CardUni>
         </div>

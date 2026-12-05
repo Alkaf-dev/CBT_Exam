@@ -91,7 +91,7 @@ function SiswaListItem({
             <span
               key={mapel}
               className={`text-center ${
-                nilai == null ? 'text-th-grey' : siswa.tuntas?.[mapel] === false ? 'text-th-rose-dark' : 'text-th-blue-dark'
+                nilai == null ? 'text-th-grey' : 'text-ink'
               }`}
             >
               {nilai ?? '-'}
