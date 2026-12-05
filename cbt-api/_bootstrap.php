@@ -599,7 +599,16 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
+
+/**
+ * Status ketuntasan: persentase poin yang diperoleh dibandingkan KKM (skala 0-100).
+ */
+function nilaiStatus(float $totalPoin, float $maxPoin, float $kkm): string
+{
+    $persen = $maxPoin > 0 ? $totalPoin / $maxPoin * 100 : 0.0;
+    return round($persen, 2) >= $kkm ? 'lulus' : 'remedial';
+}
 
 function ensureSchema(PDO $pdo, string $dbName): void
 {
@@ -654,6 +663,12 @@ function ensureSchema(PDO $pdo, string $dbName): void
             KEY idx_user_roles_role (role)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
         $pdo->exec('INSERT IGNORE INTO user_roles (user_id, role) SELECT id, role FROM users');
+        // v4: nilai = jumlah poin yang diperoleh (bukan persentase)
+        $nilaiType = (string) $pdo->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exam_results' AND COLUMN_NAME = 'nilai'")->fetchColumn();
+        if ($nilaiType === 'decimal(5,2)') {
+            $pdo->exec('ALTER TABLE exam_results MODIFY nilai DECIMAL(8,2) NOT NULL DEFAULT 0.00');
+        }
+        $pdo->exec('UPDATE exam_results SET nilai = total_poin');
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {
         error_log('CBT schema migration error: ' . $e->getMessage());

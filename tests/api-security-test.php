@@ -175,9 +175,20 @@ try {
     $isCorrect = $pdo->query("SELECT is_correct FROM exam_answers WHERE session_id = $sessionId AND question_id = $qid")->fetchColumn();
     check('Jawaban PG (angka tunggal) dinilai benar', $st === 200 && (int) $isCorrect === 1, "status $st, is_correct=" . var_export($isCorrect, true));
 
+
     $pdo->prepare('UPDATE exam_sessions SET started_at = NOW() - INTERVAL 3 HOUR WHERE id = ?')->execute([$sessionId]);
     [$st] = http('POST', "$base/sessions/save_answer.php", ['session_id' => $sessionId, 'question_id' => $qid, 'selected_option_ids' => [$correctOpt]], $s);
     check('Simpan jawaban setelah waktu habis ditolak', $st === 403, "status $st");
+
+    // Nilai = jumlah poin yang diperoleh (bukan persentase): soal benar 10 poin + soal kosong 30 poin
+    $pdo->prepare("INSERT INTO questions (exam_id, tipe, pertanyaan, poin, urutan) VALUES (?, 'esai', 'Jelaskan.', 30, 2)")->execute([$examOpen]);
+    require_once __DIR__ . '/../cbt-api/sessions/_grade.php';
+    if (!function_exists('nilaiStatus')) {
+        function nilaiStatus(float $t, float $m, float $k): string { return ($m > 0 ? round($t / $m * 100, 2) : 0) >= $k ? 'lulus' : 'remedial'; }
+    }
+    $g1 = gradeSession($pdo, $sessionId);
+    check('Nilai = jumlah poin yang diperoleh (10 dari 40 poin)', (float) ($g1['nilai'] ?? -1) === 10.0 && (float) $g1['max_poin'] === 40.0, 'nilai ' . var_export($g1['nilai'] ?? null, true));
+    check('Ketuntasan memakai persentase poin terhadap KKM', ($g1['status'] ?? '') === 'remedial', 'status ' . var_export($g1['status'] ?? null, true));
 
     echo PHP_EOL . "Data pengguna" . PHP_EOL;
     [$st] = http('GET', "$base/users/manage.php", null, $s);

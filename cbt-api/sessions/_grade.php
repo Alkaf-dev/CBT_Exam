@@ -123,8 +123,10 @@ function gradeSession(PDO $pdo, int $sessionId): array
     }
 
     $kkm = (float) ($examRow['kkm'] ?? 75);
-    $nilai = $maxPoin > 0 ? round($totalPoin / $maxPoin * 100, 2) : 0.0;
-    $status = $nilai >= $kkm ? 'lulus' : 'remedial';
+    // Nilai = jumlah poin yang diperoleh (poin per soal ditetapkan guru), bukan persentase jumlah soal.
+    // Ketuntasan tetap dibandingkan dengan KKM (skala 0-100) memakai persentase poin.
+    $nilai = round($totalPoin, 2);
+    $status = nilaiStatus($totalPoin, $maxPoin, $kkm);
 
     $pdo->prepare("UPDATE exam_sessions SET status = 'submitted', submitted_at = COALESCE(submitted_at, NOW()) WHERE id = ? AND status = 'in_progress'")
         ->execute([$sessionId]);

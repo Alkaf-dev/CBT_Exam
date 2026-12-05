@@ -290,8 +290,9 @@ function recomputeResult(PDO $pdo, int $sessionId): void
     $exam = $pdo->prepare('SELECT kkm FROM exams WHERE id = ? LIMIT 1');
     $exam->execute([$examId]);
     $kkm = (float) ($exam->fetchColumn() ?: 75);
-    $nilai = $maxPoin > 0 ? round($totalPoin / $maxPoin * 100, 2) : 0.0;
-    $status = $nilai >= $kkm ? 'lulus' : 'remedial';
+    // Nilai = jumlah poin yang diperoleh; ketuntasan memakai persentase poin terhadap KKM
+    $nilai = round($totalPoin, 2);
+    $status = nilaiStatus($totalPoin, $maxPoin, $kkm);
 
     $existing = $pdo->prepare('SELECT id FROM exam_results WHERE session_id = ? LIMIT 1');
     $existing->execute([$sessionId]);

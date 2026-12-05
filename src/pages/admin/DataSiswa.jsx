@@ -177,17 +177,20 @@ function DataSiswa({ mode = 'overview' }) {
     }
     const [resSiswa, resMaster, resResults, resGuru] = await Promise.all(requests)
 
+    // Nilai = jumlah poin yang diperoleh santri (dari hasil ujian); tuntas/remedial mengikuti status dari server
     const nilaiByStudent = {}
+    const tuntasByStudent = {}
     for (const r of resResults.data || []) {
       const key = r.nis || r.nama_santri
       if (!key) continue
       if (!nilaiByStudent[key]) nilaiByStudent[key] = {}
-      const skor = Math.round(Number(r.nilai))
-      if (r.kode && nilaiByStudent[key][r.kode] === undefined) {
-        nilaiByStudent[key][r.kode] = skor
-      }
-      if (r.mapel && nilaiByStudent[key][r.mapel] === undefined) {
-        nilaiByStudent[key][r.mapel] = skor
+      if (!tuntasByStudent[key]) tuntasByStudent[key] = {}
+      const skor = Math.round(Number(r.nilai) * 100) / 100
+      for (const k of [r.kode, r.mapel]) {
+        if (k && nilaiByStudent[key][k] === undefined) {
+          nilaiByStudent[key][k] = skor
+          tuntasByStudent[key][k] = r.status === 'lulus'
+        }
       }
     }
 
@@ -206,6 +209,7 @@ function DataSiswa({ mode = 'overview' }) {
           ? 'Aktif'
           : 'Tidak aktif',
       nilai: nilaiByStudent[s.nis] || nilaiByStudent[s.nama_lengkap] || {},
+      tuntas: tuntasByStudent[s.nis] || tuntasByStudent[s.nama_lengkap] || {},
     }))
 
     setSiswaList(mappedSiswa)
@@ -383,8 +387,9 @@ function DataSiswa({ mode = 'overview' }) {
           Semester: r.semester || '',
           Tanggal: r.tanggal || '',
           Nilai: Number(r.nilai),
+          'Poin Maksimal': Number(r.max_poin),
           KKM: Number(r.kkm),
-          Keterangan: Number(r.nilai) >= Number(r.kkm) ? 'Tuntas' : 'Remedial',
+          Keterangan: r.status === 'lulus' ? 'Tuntas' : 'Remedial',
           Benar: r.jumlah_benar,
           Salah: r.jumlah_salah,
           Kosong: r.jumlah_kosong,

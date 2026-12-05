@@ -7,6 +7,20 @@ import BackIcon from '../components/atom/CustomIcons'
 import { apiRequest } from '../api/client'
 import { useCBTStore } from '../data/store/useCBTStore'
 
+
+// Nilai = poin yang diperoleh; persen (poin / poin maksimal) hanya untuk tinggi grafik & garis KKM
+const toNilaiItem = (mapel, r) => {
+  if (!r) return { mapel, nilai: null, persen: 0, tuntas: false }
+  const nilai = Number(r.nilai)
+  const maks = Number(r.max_poin)
+  return {
+    mapel,
+    nilai,
+    persen: maks > 0 ? (Number(r.total_poin ?? nilai) / maks) * 100 : 0,
+    tuntas: r.status === 'lulus',
+  }
+}
+
 function RekapUjian({ student, onBack }) {
   const [jenisUjian, setJenisUjian] = useState('SAS')
   const [subjects, setSubjects] = useState([])
@@ -38,20 +52,16 @@ function RekapUjian({ student, onBack }) {
   const nilaiMapel = subjects.length > 0
     ? subjects.map((subj) => {
         const found = resultsByType.find((r) => r.kode === subj.kode || r.mapel === subj.name)
-        return {
-          mapel: subj.name,
-          nilai: found ? Number(found.nilai) : null,
-        }
+        return toNilaiItem(subj.name, found)
       })
-    : resultsByType.map((r) => ({ mapel: r.mapel, nilai: Number(r.nilai) }))
+    : resultsByType.map((r) => toNilaiItem(r.mapel, r))
 
   const hasilTersedia = nilaiMapel.some((item) => item.nilai !== null)
-  const kkm = 75
-  const lulus = nilaiMapel.filter((item) => item.nilai !== null && item.nilai >= kkm).length
-  const remedial = nilaiMapel.filter((item) => item.nilai !== null && item.nilai < kkm).length
+  const lulus = nilaiMapel.filter((item) => item.nilai !== null && item.tuntas).length
+  const remedial = nilaiMapel.filter((item) => item.nilai !== null && !item.tuntas).length
   const nilaiTersedia = nilaiMapel.filter((item) => item.nilai !== null)
   const rataRata = nilaiTersedia.length
-    ? Math.round(nilaiTersedia.reduce((total, item) => total + item.nilai, 0) / nilaiTersedia.length)
+    ? Math.round((nilaiTersedia.reduce((total, item) => total + item.nilai, 0) / nilaiTersedia.length) * 100) / 100
     : 0
 
   const handleExport = () => {
@@ -140,7 +150,7 @@ function RekapUjian({ student, onBack }) {
               {nilaiMapel.map((item) => {
                 const tinggiBatang = item.nilai === null
                   ? 8
-                  : Math.max(8, item.nilai * 1.6 - 60)
+                  : Math.max(8, item.persen * 1.6 - 60)
 
                 return (
                   <div
@@ -153,7 +163,7 @@ function RekapUjian({ student, onBack }) {
                         className={`w-full rounded-full ${
                           item.nilai === null
                             ? 'bg-th-offgrey'
-                            : item.nilai >= kkm
+                            : item.tuntas
                             ? 'border border-th-blue-dark bg-linear-180 from-th-blue to-th-blue-dark'
                             : 'border border-th-rose-dark bg-linear-180 from-th-rose to-th-rose-dark'
                         }`}
