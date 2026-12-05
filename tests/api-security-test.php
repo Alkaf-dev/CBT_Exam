@@ -318,8 +318,24 @@ try {
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);
     [$st2] = http('GET', "$base/exams/questions.php?exam_id=$guruExam", null, $g);
     check('Guru bisa mengubah ujian & soal miliknya', $st === 200 && $st2 === 200, "status $st / $st2");
-    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'status' => 'draft'], $ad);
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru admin $tag"], $ad);
     check('Admin bisa mengubah ujian milik guru', $st === 200, "status $st");
+
+    echo PHP_EOL . "Aktivasi & jadwal ujian (khusus Super Admin)" . PHP_EOL;
+    [$st, $res] = http('POST', "$base/exams/manage.php", ['subject_id' => $subjectId, 'judul' => "Ujian aktif guru $tag", 'class_ids' => [$classA], 'status' => 'aktif', 'tanggal' => '2030-01-01', 'jam_mulai' => '01:00'], $g);
+    $ge = (int) ($res['data']['id'] ?? 0);
+    if ($ge > 0) {
+        $created['exams'][] = $ge;
+    }
+    $row = $pdo->query("SELECT status, tanggal, jam_mulai FROM exams WHERE id = $ge")->fetch() ?: [];
+    check('Ujian baru dari guru selalu draft tanpa jadwal pilihan guru', $st === 200 && ($row['status'] ?? '') === 'draft' && ($row['tanggal'] ?? '') !== '2030-01-01', "status $st");
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'status' => 'aktif'], $g);
+    check('Guru tidak bisa mengaktifkan ujian', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'tanggal' => '2030-01-01'], $ad);
+    check('Admin tidak bisa mengubah jadwal ujian', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'status' => 'aktif', 'tanggal' => date('Y-m-d'), 'jam_mulai' => '07:00', 'jam_selesai' => '08:00'], $a);
+    $row = $pdo->query("SELECT status, jam_mulai FROM exams WHERE id = $guruExam")->fetch() ?: [];
+    check('Super Admin bisa menjadwalkan & mengaktifkan ujian', $st === 200 && $row['status'] === 'aktif' && str_starts_with((string) $row['jam_mulai'], '07:00'), "status $st");
 
     echo PHP_EOL . "Wajib ganti password" . PHP_EOL;
     $weakUser = $mkUser('lemah', 'guru');

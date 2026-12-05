@@ -103,9 +103,6 @@ function ExamRegistrationPopup({ mode, isSuperAdmin, subjects, classes, teachers
   const [teacherId, setTeacherId] = useState('')
   const [classId, setClassId] = useState('')
   const [tipe, setTipe] = useState('STS')
-  const [tanggal, setTanggal] = useState(() => new Date().toISOString().slice(0, 10))
-  const [jamMulai, setJamMulai] = useState('09:30')
-  const [jamSelesai, setJamSelesai] = useState('11:00')
   const fileInputRef = useRef(null)
 
   useEffect(() => {
@@ -149,9 +146,6 @@ function ExamRegistrationPopup({ mode, isSuperAdmin, subjects, classes, teachers
           class_ids: classId ? [Number(classId)] : [],
           tipe,
           judul: `${tipe} ${mapelObj?.name || 'Ujian'} Kelas ${kelasObj?.name || ''}`.trim(),
-          tanggal,
-          jam_mulai: jamMulai,
-          jam_selesai: jamSelesai,
           durasi: 90,
           status: 'draft',
         },
@@ -259,40 +253,9 @@ function ExamRegistrationPopup({ mode, isSuperAdmin, subjects, classes, teachers
             </label>
           </div>
 
-          {isSuperAdmin && (
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-2 text-sm text-th-grey">
-                Tanggal
-                <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className={inputClassName} />
-              </label>
-              <label className="flex min-w-0 flex-col gap-2 text-sm text-th-grey">
-                Sesi Jam
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Jam mulai"
-                    value={jamMulai}
-                    onChange={(e) => setJamMulai(e.target.value)}
-                    className={`${inputClassName} flex-1`}
-                  >
-                    <option value="09:00">09:00</option>
-                    <option value="09:30">09:30</option>
-                    <option value="10:00">10:00</option>
-                  </select>
-                  <span className="flex h-[1.2px] w-3 bg-th-offgrey" />
-                  <select
-                    aria-label="Jam selesai"
-                    value={jamSelesai}
-                    onChange={(e) => setJamSelesai(e.target.value)}
-                    className={`${inputClassName} flex-1`}
-                  >
-                    <option value="10:00">10:00</option>
-                    <option value="10:30">10:30</option>
-                    <option value="11:00">11:00</option>
-                  </select>
-                </div>
-              </label>
-            </div>
-          )}
+          <p className="rounded-lg bg-page px-3 py-2 text-xs text-th-grey">
+            Ujian disimpan sebagai <b>Draft</b>. Jadwal (tanggal &amp; sesi jam) dan aktivasi ujian diatur oleh Super Admin di halaman pengaturan ujian.
+          </p>
 
           {mode === 'import' && (
             <div className="relative h-10 flex items-center justify-center">

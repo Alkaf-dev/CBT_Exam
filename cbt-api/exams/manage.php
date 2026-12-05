@@ -86,6 +86,16 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
     }
     $classIds = array_values(array_filter(array_map('intval', $classIds)));
 
+    // Jadwal (tanggal & sesi jam) dan aktivasi/status ujian khusus Super Admin
+    $canActivate = $user['role'] === 'super_admin';
+    if (!$canActivate && $method !== 'POST') {
+        foreach (['tanggal', 'jam_mulai', 'jam_selesai', 'status'] as $f) {
+            if (input($f) !== null) {
+                fail('Jadwal dan aktivasi ujian hanya dapat diatur oleh Super Admin.', 403);
+            }
+        }
+    }
+
     if ($method === 'POST') {
         $judul = trim((string) input('judul', ''));
         if ($judul === '') {
@@ -115,13 +125,13 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
                 trim((string) input('tipe', 'STS')) ?: 'STS',
                 input('deskripsi'),
                 (int) input('durasi', 90),
-                (string) input('tanggal', date('Y-m-d')),
-                (string) input('jam_mulai', '07:30'),
-                (string) input('jam_selesai', '09:30'),
+                $canActivate ? (string) input('tanggal', date('Y-m-d')) : date('Y-m-d'),
+                $canActivate ? (string) input('jam_mulai', '07:30') : '07:30',
+                $canActivate ? (string) input('jam_selesai', '09:30') : '09:30',
                 (float) input('kkm', 75),
                 (int) (bool) input('acak_soal', 0),
                 (int) (bool) input('acak_opsi', 0),
-                in_array((string) input('status', 'draft'), ['draft', 'aktif', 'selesai'], true) ? (string) input('status', 'draft') : 'draft',
+                $canActivate && in_array((string) input('status', 'draft'), ['draft', 'aktif', 'selesai'], true) ? (string) input('status', 'draft') : 'draft',
             ]);
             $examId = (int) db()->lastInsertId();
 

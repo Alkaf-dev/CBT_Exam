@@ -200,6 +200,8 @@
     const userData = useCBTStore((state) => state.userData)
     // Semua staf yang bisa membuka halaman ini boleh mengatur ujiannya (guru: hanya ujian miliknya, dicek server)
     const isSuperAdmin = isStaffRole(userData?.role)
+    // Jadwal (tanggal & sesi jam) dan aktivasi/status ujian khusus Super Admin
+    const canActivate = userData?.role === 'super_admin'
     const availableTabs = isSuperAdmin ? tabs : ['pertanyaan', 'jawaban']
     const requestedTab = searchParams.get('tab')
     const tab = availableTabs.includes(requestedTab) ? requestedTab : 'pertanyaan'
@@ -470,12 +472,11 @@
           class_ids: settings.class_id ? [Number(settings.class_id)] : [],
           tipe: settings.tipe,
           judul: settings.judul,
-          tanggal: settings.date,
-          jam_mulai: settings.startTime,
-          jam_selesai: settings.endTime,
           durasi: Number(settings.durasi) || 90,
           kkm: Number(settings.kkm) || 75,
-          status: settings.status,
+          ...(canActivate
+            ? { tanggal: settings.date, jam_mulai: settings.startTime, jam_selesai: settings.endTime, status: settings.status }
+            : {}),
         },
       })
       setSettingsMessage('Pengaturan & status ujian berhasil disimpan ke database.')
@@ -785,8 +786,9 @@
                 Status Ujian
                 <select
                   value={settings.status}
+                  disabled={!canActivate}
                   onChange={(event) => setSettings({ ...settings, status: event.target.value })}
-                  className={inputClassName}
+                  className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
                   <option value="draft">Draft (Belum Tampil ke Santri)</option>
                   <option value="aktif">Aktif (Bisa Dikerjakan Santri)</option>
@@ -820,8 +822,9 @@
                 <input
                   type="date"
                   value={settings.date}
+                  disabled={!canActivate}
                   onChange={(event) => setSettings({ ...settings, date: event.target.value })}
-                  className={inputClassName}
+                  className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-60`}
                 />
               </label>
               <fieldset className="flex flex-col gap-2">
@@ -831,20 +834,29 @@
                     type="time"
                     aria-label="Jam mulai"
                     value={settings.startTime}
+                    disabled={!canActivate}
                     onChange={(event) => setSettings({ ...settings, startTime: event.target.value })}
-                    className={inputClassName}
+                    className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-60`}
                   />
                   <span className="h-px w-3 shrink-0 bg-th-offgrey" />
                   <input
                     type="time"
                     aria-label="Jam selesai"
                     value={settings.endTime}
+                    disabled={!canActivate}
                     onChange={(event) => setSettings({ ...settings, endTime: event.target.value })}
-                    className={inputClassName}
+                    className={`${inputClassName} disabled:cursor-not-allowed disabled:opacity-60`}
                   />
                 </div>
               </fieldset>
             </section>
+
+            {!canActivate && (
+              <p className="rounded-lg bg-page px-3 py-2 text-xs text-th-grey">
+                <i className="fi fi-rr-lock mr-1.5" aria-hidden="true" />
+                Status, tanggal, dan sesi jam ujian hanya dapat diatur oleh Super Admin.
+              </p>
+            )}
   
             {settingsMessage && <p role="status" className="text-sm text-th-blue-dark">{settingsMessage}</p>}
   
