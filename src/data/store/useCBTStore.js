@@ -14,6 +14,8 @@ function mapBackendUserToFrontend(user, profile = null) {
     username: user.username,
     email: user.email,
     role: user.role,
+    roles: user.roles?.length ? user.roles : [user.role],
+    primaryRole: user.primary_role || user.role,
     status: user.status,
     nama: {
       lengkap: user.nama_lengkap,
@@ -110,6 +112,18 @@ export const useCBTStore = create((set) => ({
       return { success: true, role: mapped?.role, message: res.message || 'Password berhasil diubah.' }
     } catch (err) {
       return { success: false, message: err.message || 'Gagal mengubah password.' }
+    }
+  },
+
+  // Ganti role aktif (untuk user yang punya beberapa role)
+  switchRole: async (role) => {
+    try {
+      const res = await apiRequest('/auth/switch_role.php', { method: 'POST', body: { role } })
+      const mapped = mapBackendUserToFrontend(res.data?.user, res.data?.profile)
+      set({ userData: mapped, isAuthenticated: true })
+      return { success: true, role: mapped.role, message: res.message }
+    } catch (err) {
+      return { success: false, message: err.message || 'Gagal mengganti role.' }
     }
   },
 

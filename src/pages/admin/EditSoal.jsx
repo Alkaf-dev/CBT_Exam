@@ -7,6 +7,7 @@
   import { useTransitionNavigate } from '../../context/TransitionContext'
   import { useCBTStore } from '../../data/store/useCBTStore'
   import { apiRequest } from '../../api/client'
+  import { isStaffRole } from '../../data/roles'
   
   const questionTypes = ['Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Isian Singkat', 'Isian Paragraf']
   const tabs = ['pertanyaan', 'jawaban', 'setelan']
@@ -197,7 +198,8 @@
     const transitionNavigate = useTransitionNavigate()
     const setPreviewExam = useCBTStore((state) => state.setPreviewExam)
     const userData = useCBTStore((state) => state.userData)
-    const isSuperAdmin = userData?.role === 'super_admin'
+    // Semua staf yang bisa membuka halaman ini boleh mengatur ujiannya (guru: hanya ujian miliknya, dicek server)
+    const isSuperAdmin = isStaffRole(userData?.role)
     const availableTabs = isSuperAdmin ? tabs : ['pertanyaan', 'jawaban']
     const requestedTab = searchParams.get('tab')
     const tab = availableTabs.includes(requestedTab) ? requestedTab : 'pertanyaan'

@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { ButtonUni } from '../components/atom/Button'
 import { useCBTStore } from '../data/store/useCBTStore'
 import { useTransitionNavigate } from '../context/TransitionContext'
+import { homeForRole } from '../data/roles'
 
 function Auth() {
   const [showPassword, setShowPassword] = useState(false)
@@ -35,8 +36,7 @@ function Auth() {
       transitionNavigate('/change-password')
       return
     }
-    const isAdminOrGuru = ['super_admin', 'guru'].includes(result.role)
-    transitionNavigate(isAdminOrGuru ? '/admin' : '/')
+    transitionNavigate(homeForRole(result.role))
   }
 
   return (

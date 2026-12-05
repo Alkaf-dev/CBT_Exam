@@ -173,7 +173,102 @@ function currentUser(): ?array
     $stmt = db()->prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1');
     $stmt->execute([$uid]);
     $user = $stmt->fetch();
-    return $user ?: null;
+    if (!$user) {
+        return null;
+    }
+    // Satu orang bisa punya beberapa role. 'role' = role yang sedang aktif di sesi ini,
+    // 'primary_role' = role utama (default saat login), 'roles' = semua role miliknya.
+    $roles = userRoles((int) $user['id'], (string) $user['role']);
+    $active = (string) ($_SESSION['active_role'] ?? '');
+    $user['primary_role'] = $user['role'];
+    $user['roles'] = $roles;
+    $user['role'] = in_array($active, $roles, true) ? $active : (in_array($user['role'], $roles, true) ? $user['role'] : $roles[0]);
+    return $user;
+}
+
+const ROLES = ['super_admin', 'admin', 'guru', 'santri'];
+const ROLE_LABELS = ['super_admin' => 'Super Admin', 'admin' => 'Admin', 'guru' => 'Guru', 'santri' => 'Santri'];
+
+/** Semua role milik user, urut dari hak akses tertinggi. */
+function userRoles(int $userId, ?string $fallback = null): array
+{
+    $stmt = db()->prepare('SELECT role FROM user_roles WHERE user_id = ?');
+    $stmt->execute([$userId]);
+    $roles = array_column($stmt->fetchAll(), 'role');
+    if ($fallback !== null && !in_array($fallback, $roles, true)) {
+        $roles[] = $fallback;
+    }
+    $roles = array_values(array_filter(ROLES, fn($r) => in_array($r, $roles, true)));
+    return $roles ?: ['santri'];
+}
+
+/**
+ * Simpan daftar role user + role utama, dan pastikan data pendukungnya ada
+ * (baris students untuk santri, baris teachers untuk guru). Data lama tidak dihapus
+ * saat role dicabut agar riwayat ujian/nilai tetap utuh.
+ */
+function syncUserRoles(int $userId, array $roles, ?string $primary = null): array
+{
+    $roles = array_values(array_filter(ROLES, fn($r) => in_array($r, $roles, true)));
+    if (empty($roles)) {
+        fail('Minimal satu role harus dipilih.');
+    }
+    if ($primary === null || !in_array($primary, $roles, true)) {
+        $primary = $roles[0];
+    }
+    $pdo = db();
+    $pdo->prepare('DELETE FROM user_roles WHERE user_id = ?')->execute([$userId]);
+    $ins = $pdo->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)');
+    foreach ($roles as $r) {
+        $ins->execute([$userId, $r]);
+    }
+    $pdo->prepare('UPDATE users SET role = ?, updated_at = NOW() WHERE id = ?')->execute([$primary, $userId]);
+
+    if (in_array('santri', $roles, true)) {
+        $chk = $pdo->prepare('SELECT id FROM students WHERE user_id = ? LIMIT 1');
+        $chk->execute([$userId]);
+        if (!$chk->fetch()) {
+            $un = $pdo->prepare('SELECT username FROM users WHERE id = ? LIMIT 1');
+            $un->execute([$userId]);
+            $username = (string) $un->fetchColumn();
+            $pdo->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, NULL, ?, NULL)')
+                ->execute([$userId, $username !== '' ? $username : 'santri' . $userId]);
+        }
+    }
+    if (in_array('guru', $roles, true)) {
+        $chk = $pdo->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
+        $chk->execute([$userId]);
+        if (!$chk->fetch()) {
+            $pdo->prepare('INSERT INTO teachers (user_id) VALUES (?)')->execute([$userId]);
+        }
+    }
+    return $roles;
+}
+
+/** Ambil & validasi daftar role dari input (mendukung format lama: satu 'role'). */
+function rolesFromInput(?string $defaultRole = null): ?array
+{
+    $raw = input('roles');
+    if ($raw === null) {
+        $single = input('role', $defaultRole);
+        if ($single === null) {
+            return null;
+        }
+        $raw = [$single];
+    }
+    if (!is_array($raw)) {
+        fail('roles harus berupa daftar.');
+    }
+    $roles = array_values(array_unique(array_map('strval', $raw)));
+    foreach ($roles as $r) {
+        if (!in_array($r, ROLES, true)) {
+            fail('Role tidak valid: ' . $r);
+        }
+    }
+    if (empty($roles)) {
+        fail('Minimal satu role harus dipilih.');
+    }
+    return $roles;
 }
 
 function requireAuth(): array
@@ -192,11 +287,21 @@ function requireAuth(): array
     return $user;
 }
 
+/** Staf: Super Admin, Admin, atau Guru (role aktif). */
 function requireAdmin(): array
 {
     $user = requireAuth();
-    if (!in_array($user['role'], ['guru', 'super_admin'], true)) {
+    if (!isStaff($user)) {
         fail('Forbidden', 403);
+    }
+    return $user;
+}
+/** Pengelola: Super Admin atau Admin (role aktif). */
+function requireManager(): array
+{
+    $user = requireAuth();
+    if (!isManager($user)) {
+        fail('Hanya Super Admin atau Admin yang dapat melakukan aksi ini.', 403);
     }
     return $user;
 }
@@ -208,6 +313,8 @@ function publicUser(array $user): array
         'username' => $user['username'],
         'email' => $user['email'],
         'role' => $user['role'],
+        'roles' => $user['roles'] ?? [$user['role']],
+        'primary_role' => $user['primary_role'] ?? $user['role'],
         'status' => $user['status'],
         'nama_lengkap' => $user['nama_lengkap'],
         'nama_panggilan' => $user['nama_panggilan'],
@@ -231,7 +338,7 @@ function profileFor(array $user): array
         'total_violations' => 0,
     ];
 
-    if ($user['role'] === 'santri') {
+    if (in_array('santri', $user['roles'] ?? [$user['role']], true)) {
         $stmt = db()->prepare('SELECT s.*, c.name AS kelas_name FROM students s LEFT JOIN classes c ON c.id = s.class_id WHERE s.user_id = ? LIMIT 1');
         $stmt->execute([(int) $user['id']]);
         $s = $stmt->fetch();
@@ -246,7 +353,8 @@ function profileFor(array $user): array
             $v->execute([(int) $s['id']]);
             $profile['total_violations'] = (int) $v->fetchColumn();
         }
-    } elseif ($user['role'] === 'guru') {
+    }
+    if (in_array('guru', $user['roles'] ?? [$user['role']], true)) {
         $stmt = db()->prepare('SELECT * FROM teachers WHERE user_id = ? LIMIT 1');
         $stmt->execute([(int) $user['id']]);
         $t = $stmt->fetch();
@@ -301,7 +409,60 @@ function requireSuperAdmin(): array
 
 function isStaff(array $user): bool
 {
-    return in_array($user['role'], ['guru', 'super_admin'], true);
+    return in_array($user['role'], ['guru', 'admin', 'super_admin'], true);
+}
+function isManager(array $user): bool
+{
+    return in_array($user['role'], ['admin', 'super_admin'], true);
+}
+
+/**
+ * Apakah user (role aktif) boleh mengubah ujian ini?
+ * Super Admin & Admin: semua ujian. Guru: hanya ujian miliknya (created_by).
+ */
+function canManageExam(array $user, int $examId): bool
+{
+    if (isManager($user)) {
+        return true;
+    }
+    if ($user['role'] !== 'guru') {
+        return false;
+    }
+    $stmt = db()->prepare('SELECT created_by FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $stmt->execute([$examId]);
+    $owner = $stmt->fetchColumn();
+    return $owner !== false && (int) $owner === (int) $user['id'];
+}
+function requireExamAccess(array $user, int $examId): void
+{
+    if (!canManageExam($user, $examId)) {
+        fail('Guru hanya dapat mengelola ujian miliknya sendiri.', 403);
+    }
+}
+
+/**
+ * Apakah $actor boleh mengubah akun $targetId?
+ * Super Admin: semua. Admin: hanya akun yang rolenya guru/santri saja.
+ */
+function canManageUser(array $actor, int $targetId): bool
+{
+    if ($actor['role'] === 'super_admin') {
+        return true;
+    }
+    if ($actor['role'] !== 'admin') {
+        return false;
+    }
+    $roles = userRoles($targetId);
+    return empty(array_intersect($roles, ['admin', 'super_admin']));
+}
+/** Role yang boleh diberikan oleh $actor. */
+function assignableRoles(array $actor): array
+{
+    return match ($actor['role']) {
+        'super_admin' => ROLES,
+        'admin' => ['guru', 'santri'],
+        default => [],
+    };
 }
 
 /**
@@ -436,7 +597,7 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function ensureSchema(PDO $pdo, string $dbName): void
 {
@@ -478,6 +639,19 @@ function ensureSchema(PDO $pdo, string $dbName): void
             KEY idx_audit_user (user_id),
             KEY idx_audit_action (action)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        // v3: role Admin + satu user bisa memiliki beberapa role
+        $roleType = (string) $pdo->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'")->fetchColumn();
+        if (!str_contains($roleType, "'admin'")) {
+            $pdo->exec("ALTER TABLE users MODIFY role ENUM('super_admin','admin','guru','santri') NOT NULL DEFAULT 'santri'");
+        }
+        $pdo->exec('CREATE TABLE IF NOT EXISTS user_roles (
+            user_id BIGINT UNSIGNED NOT NULL,
+            role ENUM(\'super_admin\',\'admin\',\'guru\',\'santri\') NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, role),
+            KEY idx_user_roles_role (role)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        $pdo->exec('INSERT IGNORE INTO user_roles (user_id, role) SELECT id, role FROM users');
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {
         error_log('CBT schema migration error: ' . $e->getMessage());

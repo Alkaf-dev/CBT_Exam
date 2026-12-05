@@ -48,7 +48,7 @@ function SiswaListItem({
     { label: 'Lihat Rekap Santri', icon: 'fi-rr-chart-simple', action: onRecap },
     { label: 'Riwayat Pelanggaran', icon: 'fi-rr-triangle-warning', action: onViolations },
     { label: 'Delete User', icon: 'fi-rr-trash', action: onDelete },
-  ]
+  ].filter((item) => item.action) // aksi tanpa handler (tidak diizinkan untuk role ini) disembunyikan
 
   const statusClass = {
     Aktif: 'border-th-green-dark bg-th-green text-th-green-darker',

@@ -78,6 +78,9 @@ if ($method === 'GET') {
         if ($user['role'] === 'santri' && (int) $session['student_id'] !== (int) (studentIdForUser((int) $user['id']) ?? -1)) {
             fail('Forbidden', 403);
         }
+        if (isStaff($user)) {
+            requireExamAccess($user, (int) $session['exam_id']);
+        }
         // Pembahasan & kunci baru boleh dilihat santri setelah ujiannya selesai
         if ($user['role'] === 'santri' && $session['status'] === 'in_progress') {
             fail('Hasil belum tersedia: ujian masih berlangsung.', 403);
@@ -182,6 +185,10 @@ if ($method === 'GET') {
         $params[] = (int) $_GET['student_id'];
     }
 
+    if ($user['role'] === 'guru') {
+        $where .= ' AND e.created_by = ?';
+        $params[] = (int) $user['id'];
+    }
     if ($user['role'] === 'santri') {
         $own = studentIdForUser((int) $user['id']);
         $where = ($where === '' ? '' : $where) . ' AND r.student_id = ?';
@@ -208,6 +215,7 @@ if ($method === 'PUT' || $method === 'PATCH' || $method === 'POST') {
     if (!$session) {
         fail('Sesi tidak ditemukan.', 404);
     }
+    requireExamAccess($user, (int) $session['exam_id']);
 
     $grades = input('grades', []);
     if (!is_array($grades)) {

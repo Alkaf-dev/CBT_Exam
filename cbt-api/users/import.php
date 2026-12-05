@@ -10,7 +10,7 @@ require __DIR__ . '/../_bootstrap.php';
  * dry_run = true hanya memvalidasi tanpa menyimpan.
  */
 method('POST');
-requireAdmin();
+requireManager();
 
 $rows = input('rows', []);
 $dryRun = (bool) input('dry_run', false);
@@ -121,9 +121,12 @@ try {
     $insUser = db()->prepare("INSERT INTO users (username, email, password_hash, role, nama_lengkap, nama_panggilan, status, must_change_password)
                               VALUES (?, ?, ?, 'santri', ?, ?, 'active', 1)");
     $insStudent = db()->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, ?, ?, ?)');
+    $insRole = db()->prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'santri')");
     foreach ($valid as $v) {
         $insUser->execute([$v['username'], $v['email'], password_hash($v['password'], PASSWORD_BCRYPT), $v['nama'], $v['panggilan']]);
-        $insStudent->execute([(int) db()->lastInsertId(), $v['class_id'], $v['nis'], $v['nisn']]);
+        $newId = (int) db()->lastInsertId();
+        $insStudent->execute([$newId, $v['class_id'], $v['nis'], $v['nisn']]);
+        $insRole->execute([$newId]);
     }
     db()->commit();
 } catch (Throwable $e) {

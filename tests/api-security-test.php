@@ -97,6 +97,7 @@ try {
         $pdo->prepare("INSERT INTO users (username, email, password_hash, role, nama_lengkap, status) VALUES (?, ?, ?, ?, ?, 'active')")
             ->execute(["{$tag}_$suffix", "{$tag}_$suffix@test.local", $hash, $role, "Uji $suffix"]);
         $id = (int) $pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)')->execute([$id, $role]);
         $created['users'][] = $id;
         return $id;
     };
@@ -106,6 +107,7 @@ try {
     $guruUser = $mkUser('guru', 'guru');
     $pdo->prepare('INSERT INTO teachers (user_id) VALUES (?)')->execute([$guruUser]);
     $adminUser = $mkUser('admin', 'super_admin');
+    $staffAdmin = $mkUser('adm', 'admin');
 
     $mkExam = function (string $judul, string $status, ?int $classId, string $mulai, string $selesai) use ($pdo, $subjectId, $semesterId, $adminUser, &$created): int {
         $pdo->prepare('INSERT INTO exams (subject_id, semester_id, created_by, judul, durasi, tanggal, jam_mulai, jam_selesai, status) VALUES (?, ?, ?, ?, 60, ?, ?, ?, ?)')
@@ -206,9 +208,14 @@ try {
     check('Daftar user memuat kelas & status online', $st === 200 && ($row['kelas'] ?? null) === "$tag-A" && array_key_exists('is_online', $row), "status $st");
     [$st] = http('POST', "$base/users/manage.php", ['role' => 'santri', 'nama_lengkap' => 'Duplikat', 'email' => "{$tag}_santri@test.local", 'username' => "{$tag}_dup"], $a);
     check('Email ganda ditolak', $st === 409, "status $st");
-    [$st] = http('PUT', "$base/users/manage.php", ['id' => $santriUser, 'nis' => "{$tag}_nis2", 'class_id' => $classB], $g);
+    $ad = [];
+    [$st] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_adm", 'password' => $pw], $ad);
+    check('Admin bisa login', $st === 200, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $santriUser, 'nis' => "{$tag}_nisx"], $g);
+    check('Guru tidak bisa mengubah data santri', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $santriUser, 'nis' => "{$tag}_nis2", 'class_id' => $classB], $ad);
     $stu = $pdo->query("SELECT nis, class_id FROM students WHERE user_id = $santriUser")->fetch();
-    check('Guru bisa ubah NIS & kelas santri', $st === 200 && $stu['nis'] === "{$tag}_nis2" && (int) $stu['class_id'] === $classB, "status $st");
+    check('Admin bisa ubah NIS & kelas santri', $st === 200 && $stu['nis'] === "{$tag}_nis2" && (int) $stu['class_id'] === $classB, "status $st");
     $pdo->prepare('UPDATE students SET class_id = ? WHERE user_id = ?')->execute([$classA, $santriUser]);
     [$st] = http('PUT', "$base/users/manage.php", ['action' => 'bulk_status', 'status' => 'suspended', 'ids' => [$santriUser]], $g);
     check('Guru tidak bisa aksi massal', $st === 403, "status $st");
@@ -222,6 +229,79 @@ try {
     [$st] = http('DELETE', "$base/users/manage.php", ['ids' => [$tmpUser]], $a);
     $deleted = $pdo->query("SELECT deleted_at FROM users WHERE id = $tmpUser")->fetchColumn();
     check('Super admin bisa hapus massal', $st === 200 && $deleted !== null, "status $st");
+
+    echo PHP_EOL . "Hak akses Admin" . PHP_EOL;
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $adminUser, 'password' => 'diretas123'], $ad);
+    check('Admin tidak bisa mengubah akun Super Admin', $st === 403, "status $st");
+    [$st] = http('POST', "$base/users/manage.php", ['roles' => ['admin'], 'nama_lengkap' => 'Calon Admin', 'username' => "{$tag}_calon"], $ad);
+    check('Admin tidak bisa membuat akun Admin', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['action' => 'bulk_status', 'status' => 'suspended', 'ids' => [$santriUser, $adminUser]], $ad);
+    check('Admin tidak bisa suspend massal yang berisi Super Admin', $st === 403, "status $st");
+    [$st] = http('POST', "$base/academic/master.php", ['type' => 'subject', 'kode' => substr($tag, -7) . 'x', 'name' => "Mapel admin $tag"], $ad);
+    $adminSubject = (int) $pdo->query("SELECT id FROM subjects WHERE name = 'Mapel admin $tag'")->fetchColumn();
+    if ($adminSubject > 0) {
+        $created['subjects'][] = $adminSubject;
+    }
+    check('Admin bisa mengelola data master', $st === 200 && $adminSubject > 0, "status $st");
+    [$st] = http('GET', "$base/audit/list.php", null, $ad);
+    check('Admin tidak bisa melihat log aktivitas', $st === 403, "status $st");
+
+    echo PHP_EOL . "Satu orang beberapa role" . PHP_EOL;
+    [$st, $res] = http('POST', "$base/users/manage.php", ['roles' => ['guru', 'santri'], 'primary_role' => 'guru', 'nama_lengkap' => "Multi $tag", 'username' => "{$tag}_multi", 'nis' => "{$tag}_mnis", 'class_id' => $classA, 'password' => $pw], $ad);
+    $multiUser = (int) ($res['data']['id'] ?? 0);
+    if ($multiUser > 0) {
+        $created['users'][] = $multiUser;
+        $pdo->prepare('UPDATE users SET must_change_password = 0 WHERE id = ?')->execute([$multiUser]);
+    }
+    $mr = $pdo->query("SELECT GROUP_CONCAT(role ORDER BY role) FROM user_roles WHERE user_id = $multiUser")->fetchColumn();
+    $hasRows = (int) $pdo->query("SELECT (SELECT COUNT(*) FROM students WHERE user_id = $multiUser) + (SELECT COUNT(*) FROM teachers WHERE user_id = $multiUser)")->fetchColumn();
+    check('Admin bisa membuat user guru + santri', $st === 200 && $mr === 'guru,santri' && $hasRows === 2, "status $st, roles $mr");
+    $m = [];
+    [$st, $res] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_multi", 'password' => $pw], $m);
+    check('Login memakai role utama & daftar role', $st === 200 && ($res['data']['user']['role'] ?? '') === 'guru' && ($res['data']['user']['roles'] ?? []) === ['guru', 'santri'], "status $st");
+    [$st] = http('GET', "$base/users/manage.php?role=santri", null, $m);
+    check('Sebagai guru: bisa lihat daftar santri', $st === 200, "status $st");
+    [$st, $res] = http('POST', "$base/auth/switch_role.php", ['role' => 'santri'], $m);
+    check('Beralih ke role santri', $st === 200 && ($res['data']['user']['role'] ?? '') === 'santri', "status $st");
+    [$st] = http('GET', "$base/users/manage.php?role=santri", null, $m);
+    [$st2, $res] = http('GET', "$base/exams/manage.php", null, $m);
+    $ids = array_map(fn($e) => (int) $e['id'], $res['data'] ?? []);
+    check('Sebagai santri: akses staf ditolak, ujian kelasnya terlihat', $st === 403 && $st2 === 200 && in_array($examOpen, $ids, true) && !in_array($examDraft, $ids, true), "status $st / $st2");
+    [$st] = http('POST', "$base/auth/switch_role.php", ['role' => 'admin'], $m);
+    check('Tidak bisa beralih ke role yang tidak dimiliki', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $multiUser, 'roles' => ['guru', 'admin'], 'primary_role' => 'admin'], $ad);
+    check('Admin tidak bisa memberi role Admin', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $multiUser, 'roles' => ['admin', 'guru'], 'primary_role' => 'admin'], $a);
+    $mr = $pdo->query("SELECT GROUP_CONCAT(role ORDER BY role) FROM user_roles WHERE user_id = $multiUser")->fetchColumn();
+    $primary = $pdo->query("SELECT role FROM users WHERE id = $multiUser")->fetchColumn();
+    check('Super Admin bisa mengubah role (admin + guru, utama admin)', $st === 200 && $mr === 'admin,guru' && $primary === 'admin', "status $st, roles $mr, utama $primary");
+    [$st] = http('GET', "$base/exams/manage.php", null, $m);
+    check('Role yang dicabut (santri) langsung tidak berlaku', $st === 200);
+    [, $res] = http('GET', "$base/auth/me.php", null, $m);
+    check('Sesi lama jatuh ke role yang masih dimiliki', in_array($res['data']['user']['role'] ?? '', ['admin', 'guru'], true), 'role ' . ($res['data']['user']['role'] ?? '?'));
+
+    echo PHP_EOL . "Guru hanya mengelola miliknya" . PHP_EOL;
+    [, $res] = http('GET', "$base/exams/manage.php", null, $g);
+    $ids = array_map(fn($e) => (int) $e['id'], $res['data'] ?? []);
+    check('Guru tidak melihat ujian milik orang lain', !in_array($examOpen, $ids, true) && !in_array($examDraft, $ids, true));
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $examOpen, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => 'Diubah guru'], $g);
+    check('Guru tidak bisa mengubah ujian orang lain', $st === 403, "status $st");
+    [$st] = http('GET', "$base/exams/questions.php?exam_id=$examOpen", null, $g);
+    check('Guru tidak bisa melihat soal & kunci ujian orang lain', $st === 403, "status $st");
+    [$st] = http('GET', "$base/sessions/results.php?session_id=$sessionId", null, $g);
+    check('Guru tidak bisa melihat/mengoreksi hasil ujian orang lain', $st === 403, "status $st");
+    [$st, $res] = http('POST', "$base/exams/manage.php", ['subject_id' => $subjectId, 'judul' => "Ujian guru $tag", 'class_ids' => [$classA], 'created_by' => $adminUser], $g);
+    $guruExam = (int) ($res['data']['id'] ?? 0);
+    if ($guruExam > 0) {
+        $created['exams'][] = $guruExam;
+    }
+    $owner = (int) $pdo->query("SELECT created_by FROM exams WHERE id = $guruExam")->fetchColumn();
+    check('Ujian buatan guru otomatis miliknya', $st === 200 && $owner === $guruUser, "status $st, pemilik $owner");
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);
+    [$st2] = http('GET', "$base/exams/questions.php?exam_id=$guruExam", null, $g);
+    check('Guru bisa mengubah ujian & soal miliknya', $st === 200 && $st2 === 200, "status $st / $st2");
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'status' => 'draft'], $ad);
+    check('Admin bisa mengubah ujian milik guru', $st === 200, "status $st");
 
     echo PHP_EOL . "Wajib ganti password" . PHP_EOL;
     $weakUser = $mkUser('lemah', 'santri');
@@ -260,11 +340,13 @@ try {
         ['nama_lengkap' => 'Kelas Salah', 'nis' => "{$tag}_i4", 'kelas' => 'Tidak Ada'],
         ['nama_lengkap' => 'NIS Ganda', 'nis' => "{$tag}_nis2"],
     ];
-    [$st, $res] = http('POST', "$base/users/import.php", ['rows' => $importRows, 'dry_run' => true], $g);
+    [$st] = http('POST', "$base/users/import.php", ['rows' => $importRows, 'dry_run' => true], $g);
+    check('Guru tidak bisa impor santri', $st === 403, "status $st");
+    [$st, $res] = http('POST', "$base/users/import.php", ['rows' => $importRows, 'dry_run' => true], $ad);
     $cnt = (int) $pdo->query("SELECT COUNT(*) FROM students s JOIN users u ON u.id = s.user_id WHERE u.nama_lengkap LIKE 'Impor % {$tag}'")->fetchColumn();
     check('Cek dulu (dry run): 2 valid, 3 error, belum tersimpan', $st === 200 && ($res['data']['summary']['valid'] ?? 0) === 2 && ($res['data']['summary']['error'] ?? 0) === 3 && $cnt === 0, "status $st");
-    [$st, $res] = http('POST', "$base/users/import.php", ['rows' => $importRows], $g);
-    $imported = $pdo->query("SELECT u.id, u.must_change_password, s.class_id FROM students s JOIN users u ON u.id = s.user_id WHERE u.nama_lengkap LIKE '%{$tag}' AND u.role = 'santri' AND s.nis <> '{$tag}_nis2' ORDER BY s.nis")->fetchAll();
+    [$st, $res] = http('POST', "$base/users/import.php", ['rows' => $importRows], $ad);
+    $imported = $pdo->query("SELECT u.id, u.must_change_password, s.class_id FROM students s JOIN users u ON u.id = s.user_id WHERE u.nama_lengkap LIKE 'Impor % {$tag}' ORDER BY s.nis")->fetchAll();
     foreach ($imported as $imp) {
         $created['users'][] = (int) $imp['id'];
     }
@@ -307,7 +389,9 @@ try {
     $pdo->exec("DELETE FROM exam_classes WHERE exam_id IN ($e)");
     $pdo->exec("DELETE FROM exams WHERE id IN ($e)");
     $pdo->exec("DELETE FROM students WHERE user_id IN ($u)");
+    $pdo->exec("DELETE ts FROM teacher_subjects ts JOIN teachers t ON t.id = ts.teacher_id WHERE t.user_id IN ($u)");
     $pdo->exec("DELETE FROM teachers WHERE user_id IN ($u)");
+    $pdo->exec("DELETE FROM user_roles WHERE user_id IN ($u)");
     $pdo->exec("DELETE FROM password_reset_requests WHERE user_id IN ($u)");
     $pdo->exec("DELETE FROM audit_logs WHERE user_id IN ($u) OR target_id IN ($u) AND target_type = 'user'");
     $pdo->exec("DELETE FROM users WHERE id IN ($u)");

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { apiRequest } from '../api/client'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { useCBTStore } from '../data/store/useCBTStore'
+import { isStaffRole } from '../data/roles'
 
 function RequireAuth() {
   const isAuthenticated = useCBTStore((state) => state.isAuthenticated)
@@ -74,8 +75,8 @@ function RequireAuth() {
     return <Navigate to="/suspended" replace />
   }
 
-  // Proteksi area /admin hanya untuk super_admin dan guru
-  if (location.pathname.startsWith('/admin') && !['super_admin', 'guru'].includes(userData?.role)) {
+  // Area /admin hanya untuk staf (Super Admin, Admin, Guru) sesuai role yang sedang aktif
+  if (location.pathname.startsWith('/admin') && !isStaffRole(userData?.role)) {
     return <Navigate to="/" replace />
   }
 

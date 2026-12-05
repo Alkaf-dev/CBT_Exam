@@ -7,12 +7,13 @@ require __DIR__ . '/../_bootstrap.php';
 method('GET');
 
 // Rekap jawaban semua santri: hanya untuk guru/admin
-requireAdmin();
+$user = requireAdmin();
 
 $examId = (int) ($_GET['exam_id'] ?? 0);
 if ($examId <= 0) {
     fail('exam_id wajib diisi.');
 }
+requireExamAccess($user, $examId);
 
 $q = db()->prepare('SELECT id, tipe, pertanyaan, urutan FROM questions WHERE exam_id = ? ORDER BY urutan, id');
 $q->execute([$examId]);

@@ -9,6 +9,7 @@ import { CardUni } from '../../components/atom/Card'
 import { useTransitionNavigate } from '../../context/TransitionContext'
 import { apiRequest } from '../../api/client'
 import { useCBTStore } from '../../data/store/useCBTStore'
+import { isManagerRole } from '../../data/roles'
 
 const inputClassName =
   'h-10 w-full rounded-lg border-[1.2px] border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey'
@@ -384,7 +385,8 @@ function DaftarUjian() {
   const [kelasFilter, setKelasFilter] = useState('Semua')
   const transitionNavigate = useTransitionNavigate()
   const userData = useCBTStore((state) => state.userData)
-  const isSuperAdmin = userData?.role === 'super_admin'
+  // Super Admin & Admin = pengelola
+  const isSuperAdmin = isManagerRole(userData?.role)
 
   const loadData = async () => {
     const [resExams, resMaster] = await Promise.all([

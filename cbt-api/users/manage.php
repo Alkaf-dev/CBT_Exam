@@ -7,6 +7,36 @@ require __DIR__ . '/../_bootstrap.php';
 $user = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $isSuperAdmin = $user['role'] === 'super_admin';
+$isManager = isManager($user);
+
+// Semua role tiap user dalam sekali query
+$rolesByUser = [];
+foreach (db()->query('SELECT user_id, role FROM user_roles')->fetchAll() as $r) {
+    $rolesByUser[(int) $r['user_id']][] = $r['role'];
+}
+$rolesOf = function (int $id, ?string $fallback = null) use ($rolesByUser): array {
+    $roles = $rolesByUser[$id] ?? [];
+    if ($fallback !== null && !in_array($fallback, $roles, true)) {
+        $roles[] = $fallback;
+    }
+    return array_values(array_filter(ROLES, fn($r) => in_array($r, $roles, true)));
+};
+$canManage = function (int $id) use ($user, $rolesOf): bool {
+    if ($user['role'] === 'super_admin') {
+        return true;
+    }
+    if ($user['role'] !== 'admin') {
+        return false;
+    }
+    return empty(array_intersect($rolesOf($id), ['admin', 'super_admin']));
+};
+$requireManageable = function (array $ids) use ($canManage): void {
+    foreach ($ids as $tid) {
+        if (!$canManage((int) $tid)) {
+            fail('Admin hanya dapat mengelola akun guru dan santri.', 403);
+        }
+    }
+};
 
 if ($method === 'GET') {
     if (!isStaff($user)) {
@@ -21,7 +51,7 @@ if ($method === 'GET') {
                 FROM users u
                 LEFT JOIN students s ON s.user_id = u.id
                 LEFT JOIN classes c ON c.id = s.class_id
-                WHERE u.role = ? AND u.deleted_at IS NULL
+                WHERE EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role = ?) AND u.deleted_at IS NULL
                 ORDER BY u.nama_lengkap';
         $params = ['santri'];
     } elseif ($role === 'guru') {
@@ -29,9 +59,11 @@ if ($method === 'GET') {
                        t.id AS teacher_id, t.nip, t.phone
                 FROM users u
                 LEFT JOIN teachers t ON t.user_id = u.id
-                WHERE u.role = ? AND u.deleted_at IS NULL
+                WHERE EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role = ?) AND u.deleted_at IS NULL
                 ORDER BY u.nama_lengkap';
         $params = ['guru'];
+    } elseif (!$isManager) {
+        fail('Hanya Super Admin atau Admin yang dapat melihat semua akun.', 403);
     } else {
         $sql = 'SELECT u.id, u.username, u.email, u.role, u.status, u.nama_lengkap, u.nama_panggilan, u.avatar,
                        u.last_login_at, u.last_active_at, u.created_at, u.must_change_password,
@@ -75,6 +107,7 @@ if ($method === 'GET') {
             'username' => $r['username'],
             'email' => $r['email'],
             'role' => $r['role'],
+            'roles' => $rolesOf((int) $r['id'], $r['role']),
             'status' => $status,
             'nama_lengkap' => $r['nama_lengkap'],
             'nama_panggilan' => $r['nama_panggilan'],
@@ -88,7 +121,7 @@ if ($method === 'GET') {
             'student_id' => isset($r['student_id']) && $r['student_id'] !== null ? (int) $r['student_id'] : null,
             'teacher_id' => isset($r['teacher_id']) && $r['teacher_id'] !== null ? (int) $r['teacher_id'] : null,
         ];
-        if ($role === 'guru' || ($role === '' && $r['role'] === 'guru')) {
+        if ($role === 'guru' || ($role === '' && in_array('guru', $item['roles'], true))) {
             $item['subject_ids'] = $teacherSubjects[(int) ($r['teacher_id'] ?? 0)] ?? [];
         }
         if ($role === '') {
@@ -98,6 +131,7 @@ if ($method === 'GET') {
             $item['is_online'] = $lastActive !== false && (time() - $lastActive) <= 90;
             $item['must_change_password'] = (int) $r['must_change_password'] === 1;
             $item['reset_requested_at'] = $r['reset_requested_at'];
+            $item['can_manage'] = $canManage((int) $r['id']);
         }
         $out[] = $item;
     }
@@ -106,17 +140,18 @@ if ($method === 'GET') {
 }
 
 if ($method === 'POST') {
-    if (!$isSuperAdmin && $user['role'] !== 'guru') {
-        fail('Forbidden', 403);
+    if (!$isManager) {
+        fail('Hanya Super Admin atau Admin yang dapat menambah user.', 403);
     }
 
-    $role = (string) input('role', 'santri');
-    if (!in_array($role, ['santri', 'guru', 'super_admin'], true)) {
-        fail('Role tidak valid.');
+    $roles = rolesFromInput('santri');
+    $notAllowed = array_diff($roles, assignableRoles($user));
+    if (!empty($notAllowed)) {
+        fail('Anda tidak dapat memberikan role: ' . implode(', ', array_map(fn($r) => ROLE_LABELS[$r], $notAllowed)) . '.', 403);
     }
-    if (!$isSuperAdmin && $role !== 'santri') {
-        fail('Hanya Super Admin yang dapat membuat user guru atau super admin.', 403);
-    }
+    $primary = (string) input('primary_role', '');
+    $isSantri = in_array('santri', $roles, true);
+    $isGuru = in_array('guru', $roles, true);
 
     $namaLengkap = trim((string) input('nama_lengkap', ''));
     $email = trim((string) input('email', '')) ?: null;
@@ -128,10 +163,10 @@ if ($method === 'POST') {
     $nip = trim((string) input('nip', ''));
     $username = trim((string) input('username', ''));
     if ($username === '') {
-        if ($role === 'guru') {
-            $username = $nip !== '' ? $nip : ($email ?: 'guru' . time());
+        if ($isGuru && !$isSantri) {
+            $username = $nip !== '' ? $nip : ($email ? explode('@', $email)[0] : 'guru' . time());
         } else {
-            $username = $email ? explode('@', $email)[0] : ($nis !== '' ? $nis : 'santri' . time());
+            $username = $email ? explode('@', $email)[0] : ($nis !== '' ? $nis : 'user' . time());
         }
     }
 
@@ -150,7 +185,7 @@ if ($method === 'POST') {
 
     $password = (string) input('password', '');
     if ($password === '') {
-        $password = $role === 'guru' ? 'GuruCBT2026!' : ($nis !== '' ? $nis : $username);
+        $password = $isSantri ? ($nis !== '' ? $nis : $username) : 'GuruCBT2026!';
     }
 
     $namaPanggilan = trim((string) input('nama_panggilan', '')) ?: null;
@@ -163,14 +198,14 @@ if ($method === 'POST') {
             $username,
             $email,
             password_hash($password, PASSWORD_BCRYPT),
-            $role,
+            $roles[0],
             $namaLengkap,
             $namaPanggilan,
             'active',
         ]);
         $userId = (int) db()->lastInsertId();
 
-        if ($role === 'santri') {
+        if ($isSantri) {
             $classId = input('class_id');
             $classId = ($classId === '' || $classId === null) ? null : (int) $classId;
             $st = db()->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, ?, ?, ?)');
@@ -180,8 +215,8 @@ if ($method === 'POST') {
                 $nis !== '' ? $nis : $username,
                 trim((string) input('nisn', '')) ?: null,
             ]);
-        } elseif ($role === 'guru') {
-            $teacherId = null;
+        }
+        if ($isGuru) {
             $t = db()->prepare('INSERT INTO teachers (user_id, nip) VALUES (?, ?)');
             $t->execute([$userId, $nip !== '' ? $nip : null]);
             $teacherId = (int) db()->lastInsertId();
@@ -189,14 +224,16 @@ if ($method === 'POST') {
             $subjectIds = input('subject_ids', []);
             if (is_array($subjectIds)) {
                 $sq = db()->prepare('INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)');
-                foreach ($subjectIds as $sid) {
-                    $sq->execute([$teacherId, (int) $sid]);
+                foreach (array_unique(array_map('intval', $subjectIds)) as $sid) {
+                    $sq->execute([$teacherId, $sid]);
                 }
             }
         }
+        $roles = syncUserRoles($userId, $roles, $primary !== '' ? $primary : null);
 
         db()->commit();
-        auditLog('user_create', "Menambah $role $namaLengkap (@$username)", 'user', $userId);
+        $roleText = implode(' + ', array_map(fn($r) => ROLE_LABELS[$r], $roles));
+        auditLog('user_create', "Menambah user $namaLengkap (@$username) sebagai $roleText", 'user', $userId);
         ok(['id' => $userId], 'User berhasil dibuat.');
     } catch (Throwable $e) {
         db()->rollBack();
@@ -205,19 +242,18 @@ if ($method === 'POST') {
 }
 
 if ($method === 'PUT' || $method === 'PATCH') {
-    if (!$isSuperAdmin && $user['role'] !== 'guru') {
-        fail('Forbidden', 403);
+    // Guru hanya boleh memperbarui mapel miliknya sendiri; selebihnya khusus pengelola
+    if (!$isManager && !((string) input('action', '') === 'update_subjects' && $user['role'] === 'guru')) {
+        fail('Hanya Super Admin atau Admin yang dapat mengubah data user.', 403);
     }
 
     if ((string) input('action', '') === 'bulk_status') {
-        if (!$isSuperAdmin) {
-            fail('Hanya Super Admin yang dapat mengubah banyak user sekaligus.', 403);
-        }
         $status = (string) input('status', '');
         $ids = array_values(array_filter(array_map('intval', (array) input('ids', [])), fn($v) => $v > 0 && $v !== (int) $user['id']));
         if (!in_array($status, ['active', 'suspended'], true) || empty($ids)) {
             fail('Status dan daftar user wajib diisi.');
         }
+        $requireManageable($ids);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         db()->prepare("UPDATE users SET status = ?, updated_at = NOW() WHERE id IN ($ph) AND deleted_at IS NULL")
             ->execute(array_merge([$status], $ids));
@@ -226,13 +262,11 @@ if ($method === 'PUT' || $method === 'PATCH') {
     }
 
     if ((string) input('action', '') === 'require_password_change') {
-        if (!$isSuperAdmin) {
-            fail('Hanya Super Admin yang dapat melakukan aksi ini.', 403);
-        }
         $ids = array_values(array_filter(array_map('intval', (array) input('ids', [])), fn($v) => $v > 0 && $v !== (int) $user['id']));
         if (empty($ids)) {
             fail('Daftar user wajib diisi.');
         }
+        $requireManageable($ids);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         db()->prepare("UPDATE users SET must_change_password = 1, updated_at = NOW() WHERE id IN ($ph) AND deleted_at IS NULL")->execute($ids);
         auditLog('user_require_password_change', 'Mewajibkan ganti password untuk ' . count($ids) . ' user', 'user');
@@ -249,15 +283,17 @@ if ($method === 'PUT' || $method === 'PATCH') {
     $targetStmt = db()->prepare('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1');
     $targetStmt->execute([$id]);
     $targetRole = $targetStmt->fetchColumn();
-    if (!$isSuperAdmin && $action !== 'update_subjects' && $targetRole !== 'santri') {
-        fail('Guru hanya dapat mengubah data santri.', 403);
-    }
-    if (!$isSuperAdmin && $action === 'update_subjects' && $id !== (int) $user['id']) {
+    if ($action === 'update_subjects' && !$isManager) {
         $own = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
         $own->execute([(int) $user['id']]);
-        if ((int) $own->fetchColumn() !== $id) {
-            fail('Hanya Super Admin yang dapat mengubah mapel guru lain.', 403);
+        $ownTeacherId = (int) $own->fetchColumn();
+        if ($id !== (int) $user['id'] && $ownTeacherId !== $id) {
+            fail('Guru hanya dapat mengubah mapel miliknya sendiri.', 403);
         }
+    } elseif ($targetRole === false && $action !== 'update_subjects') {
+        fail('User tidak ditemukan.', 404);
+    } elseif ($id !== (int) $user['id'] && $action !== 'update_subjects' && !$canManage($id)) {
+        fail('Admin hanya dapat mengelola akun guru dan santri.', 403);
     }
 
     if ($action === 'update_subjects') {
@@ -285,10 +321,7 @@ if ($method === 'PUT' || $method === 'PATCH') {
     }
 
     if ($action === 'unsuspend_student') {
-        if (!$isSuperAdmin) {
-            fail('Forbidden', 403);
-        }
-        db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ? AND role = 'santri'")->execute([$id]);
+        db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ?")->execute([$id]);
         auditLog('user_unsuspend', 'Mengaktifkan kembali ' . userLabel($id), 'user', $id);
         ok(null, 'Santri diaktifkan kembali.');
     }
@@ -338,61 +371,28 @@ if ($method === 'PUT' || $method === 'PATCH') {
         $values[] = (string) input('status');
     }
 
-    $newRole = input('role');
-    if ($newRole !== null) {
-        $newRole = (string) $newRole;
-        if (!in_array($newRole, ['super_admin', 'guru', 'santri'], true)) {
-            fail('Role tidak valid.');
+    $newRoles = rolesFromInput();
+    $newPrimary = input('primary_role');
+    $oldRoles = $rolesOf($id, $targetRole === false ? null : (string) $targetRole);
+    $rolesChanged = false;
+    if ($newRoles !== null || $newPrimary !== null) {
+        $newRoles = $newRoles ?? $oldRoles;
+        $newPrimary = $newPrimary !== null ? (string) $newPrimary : (string) $targetRole;
+        if (!in_array($newPrimary, $newRoles, true)) {
+            $newPrimary = array_values(array_filter(ROLES, fn($r) => in_array($r, $newRoles, true)))[0];
         }
-        if (!$isSuperAdmin) {
-            fail('Hanya Super Admin yang dapat mengubah role.', 403);
-        }
-
-        $rs = db()->prepare('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1');
-        $rs->execute([$id]);
-        $oldRole = $rs->fetchColumn();
-        if ($oldRole === false) {
-            fail('User tidak ditemukan.', 404);
-        }
-
-        if ($newRole !== $oldRole) {
+        $sortedNew = array_values(array_filter(ROLES, fn($r) => in_array($r, $newRoles, true)));
+        if ($sortedNew !== $oldRoles || $newPrimary !== $targetRole) {
             if ($id === (int) $user['id']) {
                 fail('Tidak dapat mengubah role akun sendiri.', 400);
             }
-
-            $fields[] = 'role = ?';
-            $values[] = $newRole;
-
-            if ($oldRole === 'santri' && $newRole !== 'santri') {
-                db()->prepare('DELETE FROM students WHERE user_id = ?')->execute([$id]);
+            // Admin hanya boleh memberi/mencabut role guru & santri
+            $assignable = assignableRoles($user);
+            $touched = array_merge(array_diff($sortedNew, $oldRoles), array_diff($oldRoles, $sortedNew));
+            if (!empty(array_diff($touched, $assignable)) || !in_array($newPrimary, $assignable, true)) {
+                fail('Anda tidak dapat memberikan atau mencabut role tersebut.', 403);
             }
-            if ($oldRole === 'guru' && $newRole !== 'guru') {
-                $ts = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
-                $ts->execute([$id]);
-                $teacherId = $ts->fetchColumn();
-                if ($teacherId !== false) {
-                    db()->prepare('DELETE FROM teacher_subjects WHERE teacher_id = ?')->execute([(int) $teacherId]);
-                    db()->prepare('DELETE FROM teachers WHERE id = ?')->execute([(int) $teacherId]);
-                }
-            }
-
-            if ($newRole === 'santri') {
-                $chk = db()->prepare('SELECT id FROM students WHERE user_id = ? LIMIT 1');
-                $chk->execute([$id]);
-                if (!$chk->fetch()) {
-                    $un = db()->prepare('SELECT username FROM users WHERE id = ? LIMIT 1');
-                    $un->execute([$id]);
-                    $username = (string) $un->fetchColumn();
-                    db()->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, NULL, ?, NULL)')
-                        ->execute([$id, $username !== '' ? $username : 'santri' . $id]);
-                }
-            } elseif ($newRole === 'guru') {
-                $chk = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
-                $chk->execute([$id]);
-                if (!$chk->fetch()) {
-                    db()->prepare('INSERT INTO teachers (user_id) VALUES (?)')->execute([$id]);
-                }
-            }
+            $rolesChanged = true;
         }
     }
 
@@ -404,6 +404,9 @@ if ($method === 'PUT' || $method === 'PATCH') {
         $values[] = $id;
         db()->prepare('UPDATE users SET ' . implode(', ', $fields) . ', updated_at = NOW() WHERE id = ?')->execute($values);
     }
+    if ($rolesChanged) {
+        $finalRoles = syncUserRoles($id, $newRoles, $newPrimary);
+    }
 
     $label = userLabel($id);
     if ($passwordReset) {
@@ -411,8 +414,9 @@ if ($method === 'PUT' || $method === 'PATCH') {
             ->execute([(int) $user['id'], $id]);
         auditLog('password_reset', "Mereset password $label", 'user', $id);
     }
-    if (isset($newRole) && $newRole !== null && ($before['role'] ?? null) !== null && $newRole !== ($oldRole ?? $newRole)) {
-        auditLog('user_role_change', "Mengubah role $label dari " . ($oldRole ?? '?') . " menjadi $newRole", 'user', $id);
+    if ($rolesChanged) {
+        $fmt = fn(array $rs, string $p) => implode(' + ', array_map(fn($r) => ROLE_LABELS[$r] . ($r === $p ? '*' : ''), $rs));
+        auditLog('user_role_change', "Mengubah role $label: " . $fmt($oldRoles, (string) $targetRole) . ' menjadi ' . $fmt($finalRoles, $newPrimary) . ' (* = role utama)', 'user', $id);
     }
     $newStatus = (string) input('status', '');
     if (in_array($newStatus, ['active', 'suspended'], true) && $newStatus !== ($before['status'] ?? $newStatus)) {
@@ -436,12 +440,12 @@ if ($method === 'PUT' || $method === 'PATCH') {
         $nisn = trim((string) input('nisn'));
         db()->prepare('UPDATE students SET nisn = ? WHERE user_id = ?')->execute([$nisn !== '' ? $nisn : null, $id]);
     }
-    if ($isSuperAdmin && input('nip') !== null) {
+    if ($isManager && input('nip') !== null) {
         $nipVal = trim((string) input('nip'));
         db()->prepare('UPDATE teachers SET nip = ? WHERE user_id = ?')->execute([$nipVal !== '' ? $nipVal : null, $id]);
     }
     $subjectIds = input('subject_ids');
-    if ($isSuperAdmin && is_array($subjectIds)) {
+    if ($isManager && is_array($subjectIds)) {
         $ts = db()->prepare('SELECT id FROM teachers WHERE user_id = ? LIMIT 1');
         $ts->execute([$id]);
         $teacherId = $ts->fetchColumn();
@@ -458,8 +462,8 @@ if ($method === 'PUT' || $method === 'PATCH') {
 }
 
 if ($method === 'DELETE') {
-    if (!$isSuperAdmin) {
-        fail('Forbidden', 403);
+    if (!$isManager) {
+        fail('Hanya Super Admin atau Admin yang dapat menghapus user.', 403);
     }
     $bulkIds = input('ids');
     if (is_array($bulkIds)) {
@@ -467,6 +471,7 @@ if ($method === 'DELETE') {
         if (empty($ids)) {
             fail('Daftar user wajib diisi.');
         }
+        $requireManageable($ids);
         $ph = implode(',', array_fill(0, count($ids), '?'));
         db()->prepare("UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id IN ($ph)")->execute($ids);
         auditLog('user_bulk_delete', 'Menghapus ' . count($ids) . ' user (ID: ' . implode(', ', $ids) . ')', 'user');
@@ -480,6 +485,7 @@ if ($method === 'DELETE') {
     if ($id === (int) $user['id']) {
         fail('Tidak dapat menghapus akun sendiri.', 400);
     }
+    $requireManageable([$id]);
     $label = userLabel($id);
     db()->prepare('UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?')->execute([$id]);
     auditLog('user_delete', "Menghapus $label", 'user', $id);

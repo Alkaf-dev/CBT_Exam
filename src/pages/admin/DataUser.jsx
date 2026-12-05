@@ -4,48 +4,33 @@ import { SearchBar } from '../../components/atom/SearchBar'
 import { useCBTStore } from '../../data/store/useCBTStore'
 import { apiRequest } from '../../api/client'
 import ImportSantriDialog from '../../components/ImportSantriDialog'
+import { ROLES, ROLE_LABEL, ROLE_DESC, isManagerRole } from '../../data/roles'
 
 const DEFAULT_AVATAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23e5e7eb'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%239ca3af'/%3E%3Cellipse cx='32' cy='56' rx='20' ry='14' fill='%239ca3af'/%3E%3C/svg%3E"
 
 const PAGE_SIZE = 20
 
-const ROLES = ['super_admin', 'guru', 'santri']
-
 const ROLE_META = {
-  super_admin: {
-    label: 'Super Admin',
-    badge: 'bg-th-purple/30 text-ink',
-    card: 'border-th-purple',
-    desc: 'Pengelola penuh aplikasi',
-  },
-  guru: {
-    label: 'Guru',
-    badge: 'bg-th-green/30 text-ink',
-    card: 'border-th-green',
-    desc: 'Membuat ujian & menilai',
-  },
-  santri: {
-    label: 'Santri',
-    badge: 'bg-th-blue/30 text-th-blue-darker',
-    card: 'border-th-blue',
-    desc: 'Peserta ujian',
-  },
+  super_admin: { label: ROLE_LABEL.super_admin, badge: 'bg-th-purple/30 text-ink', card: 'border-th-purple', desc: ROLE_DESC.super_admin },
+  admin: { label: ROLE_LABEL.admin, badge: 'bg-th-yellow/50 text-ink', card: 'border-th-yellow', desc: ROLE_DESC.admin },
+  guru: { label: ROLE_LABEL.guru, badge: 'bg-th-green/30 text-ink', card: 'border-th-green', desc: ROLE_DESC.guru },
+  santri: { label: ROLE_LABEL.santri, badge: 'bg-th-blue/30 text-th-blue-darker', card: 'border-th-blue', desc: ROLE_DESC.santri },
 }
 
-// Harus sesuai dengan aturan di backend (cbt-api)
+// Harus sesuai dengan aturan di backend (cbt-api). Hak akses mengikuti role yang sedang aktif.
 const PERMISSIONS = [
   { label: 'Mengerjakan ujian sesuai kelas & jadwal', roles: ['santri'] },
   { label: 'Melihat nilai & pembahasan sendiri setelah ujian selesai', roles: ['santri'] },
-  { label: 'Mengubah foto profil & password sendiri', roles: ['super_admin', 'guru', 'santri'] },
-  { label: 'Membuat, mengubah, dan menghapus ujian & soal', roles: ['super_admin', 'guru'] },
-  { label: 'Melihat & mengoreksi nilai semua santri', roles: ['super_admin', 'guru'] },
-  { label: 'Melihat daftar user & catatan pelanggaran', roles: ['super_admin', 'guru'] },
-  { label: 'Menambah & mengubah data santri', roles: ['super_admin', 'guru'] },
-  { label: 'Menambah & mengubah guru dan super admin', roles: ['super_admin'] },
-  { label: 'Mengubah role user', roles: ['super_admin'] },
-  { label: 'Menghapus user & aksi massal', roles: ['super_admin'] },
-  { label: 'Mengaktifkan kembali santri yang disuspend', roles: ['super_admin'] },
-  { label: 'Mengelola data master (mapel, kelas, tahun ajaran, semester)', roles: ['super_admin'] },
+  { label: 'Mengubah foto profil & password sendiri', roles: ['super_admin', 'admin', 'guru', 'santri'] },
+  { label: 'Membuat ujian baru & menyusun soalnya', roles: ['super_admin', 'admin', 'guru'] },
+  { label: 'Mengubah, menghapus & mengoreksi ujian miliknya sendiri', roles: ['super_admin', 'admin', 'guru'] },
+  { label: 'Mengubah, menghapus & mengoreksi ujian milik guru lain', roles: ['super_admin', 'admin'] },
+  { label: 'Melihat daftar santri & catatan pelanggaran', roles: ['super_admin', 'admin', 'guru'] },
+  { label: 'Menambah, mengubah, menghapus & mengimpor akun guru dan santri', roles: ['super_admin', 'admin'] },
+  { label: 'Reset password & mengaktifkan kembali santri yang disuspend', roles: ['super_admin', 'admin'] },
+  { label: 'Mengelola data master (mapel, kelas, tahun ajaran, semester)', roles: ['super_admin', 'admin'] },
+  { label: 'Mengelola akun Admin & Super Admin, memberi role Admin/Super Admin', roles: ['super_admin'] },
+  { label: 'Melihat log aktivitas', roles: ['super_admin'] },
 ]
 
 const emptyForm = {
@@ -55,7 +40,8 @@ const emptyForm = {
   email: '',
   username: '',
   password: '',
-  role: 'santri',
+  roles: ['santri'],
+  primary_role: 'santri',
   status: 'active',
   nis: '',
   nisn: '',
@@ -79,14 +65,19 @@ function randomPassword() {
   return Array.from(bytes, (b) => chars[b % chars.length]).join('')
 }
 
-function RoleBadge({ role }) {
+function RoleBadge({ role, primary = false }) {
   const meta = ROLE_META[role]
   return (
-    <span className={`inline-flex w-fit items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${meta?.badge || 'bg-page text-th-grey'}`}>
+    <span
+      title={primary ? 'Role utama (dipakai saat login)' : undefined}
+      className={`inline-flex w-fit items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${meta?.badge || 'bg-page text-th-grey'} ${primary ? 'ring-1 ring-ink/30' : ''}`}
+    >
       {meta?.label || role}
     </span>
   )
 }
+
+const sortRoles = (roles) => ROLES.filter((r) => roles.includes(r))
 
 function StatusBadge({ status, online }) {
   if (status === 'suspended') {
@@ -136,9 +127,15 @@ function ConfirmDialog({ title, message, confirmLabel, onCancel, onConfirm }) {
   )
 }
 
-function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCancel, onSubmit }) {
+function UserForm({ value, onChange, master, isSuperAdmin, isManager, isSelf, saving, onCancel, onSubmit }) {
   const isEdit = Boolean(value.id)
   const set = (patch) => onChange({ ...value, ...patch })
+  const assignable = isSuperAdmin ? ROLES : ['guru', 'santri']
+  const toggleRole = (r) => {
+    const roles = value.roles.includes(r) ? value.roles.filter((x) => x !== r) : sortRoles([...value.roles, r])
+    if (roles.length === 0) return // minimal satu role
+    set({ roles, primary_role: roles.includes(value.primary_role) ? value.primary_role : roles[0] })
+  }
   const toggleSubject = (id) => {
     const ids = value.subject_ids.includes(id) ? value.subject_ids.filter((s) => s !== id) : [...value.subject_ids, id]
     set({ subject_ids: ids })
@@ -148,32 +145,48 @@ function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCan
     <Modal title={isEdit ? 'Edit User' : 'Tambah User'} onClose={onCancel} wide>
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-xs font-semibold text-th-grey">Role</legend>
-          <div className="grid grid-cols-3 gap-2">
+          <legend className="mb-1 text-xs font-semibold text-th-grey">Role (boleh lebih dari satu)</legend>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {ROLES.map((r) => {
-              const allowed = isSuperAdmin ? !(isEdit && isSelf) : r === 'santri'
+              const checked = value.roles.includes(r)
+              const allowed = assignable.includes(r) && !(isEdit && isSelf)
               return (
                 <button
                   key={r}
                   type="button"
+                  role="checkbox"
+                  aria-checked={checked}
                   disabled={!allowed}
-                  onClick={() => set({ role: r })}
-                  className={`rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-40 ${value.role === r ? `${ROLE_META[r].card} border-2 bg-page` : 'border-line hover:bg-page'}`}
+                  onClick={() => toggleRole(r)}
+                  className={`relative cursor-pointer rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-40 ${checked ? `${ROLE_META[r].card} border-2 bg-page` : 'border-line hover:bg-page'}`}
                 >
-                  <p className="text-sm font-semibold">{ROLE_META[r].label}</p>
-                  <p className="text-[11px] text-th-grey">{ROLE_META[r].desc}</p>
+                  <span className={`absolute right-2 top-2 flex size-4 items-center justify-center rounded border text-[9px] ${checked ? 'border-ink bg-ink text-primary' : 'border-line'}`} aria-hidden="true">
+                    {checked && <i className="fi fi-rr-check" />}
+                  </span>
+                  <p className="pr-5 text-sm font-semibold">{ROLE_META[r].label}</p>
+                  <p className="text-[11px] leading-tight text-th-grey">{ROLE_META[r].desc}</p>
                 </button>
               )
             })}
           </div>
+          {value.roles.length > 1 && (
+            <label className="flex flex-wrap items-center gap-2 text-xs text-th-grey">
+              Role utama (dipakai saat login):
+              <select aria-label="Role utama" value={value.primary_role} disabled={isEdit && isSelf} onChange={(e) => set({ primary_role: e.target.value })} className="h-8 rounded-lg border border-line bg-primary px-2 text-xs text-ink outline-none">
+                {sortRoles(value.roles).map((r) => <option key={r} value={r}>{ROLE_META[r].label}</option>)}
+              </select>
+              <span>User bisa berganti role kapan saja dari menu profil.</span>
+            </label>
+          )}
           {isEdit && isSelf && <p className="text-[11px] text-th-grey">Role akun sendiri tidak dapat diubah.</p>}
+          {!isSuperAdmin && <p className="text-[11px] text-th-grey">Admin hanya dapat memberikan role Guru dan Santri.</p>}
         </fieldset>
 
         <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <legend className="mb-2 text-xs font-semibold text-th-grey">Data akun</legend>
           <input type="text" aria-label="Nama lengkap" placeholder="Nama lengkap" required value={value.nama_lengkap} onChange={(e) => set({ nama_lengkap: e.target.value })} className={inputClass} />
           <input type="text" aria-label="Nama panggilan" placeholder="Nama panggilan (opsional)" value={value.nama_panggilan} onChange={(e) => set({ nama_panggilan: e.target.value })} className={inputClass} />
-          <input type="email" aria-label="Email" placeholder="Email" required={value.role !== 'santri'} value={value.email} onChange={(e) => set({ email: e.target.value })} className={inputClass} />
+          <input type="email" aria-label="Email" placeholder="Email" required={!value.roles.includes('santri')} value={value.email} onChange={(e) => set({ email: e.target.value })} className={inputClass} />
           {isEdit ? (
             <input type="text" aria-label="Username" value={value.username} disabled className={inputClass} />
           ) : (
@@ -194,7 +207,7 @@ function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCan
           </div>
           {!isEdit && !value.password && (
             <p className="text-[11px] text-th-grey sm:col-span-2">
-              Password otomatis: santri = NIS, guru = <code>GuruCBT2026!</code>. Minta user menggantinya setelah login.
+              Password otomatis: santri = NIS, lainnya = <code>GuruCBT2026!</code>. User wajib menggantinya saat login pertama.
             </p>
           )}
           {isEdit && (
@@ -205,7 +218,7 @@ function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCan
           )}
         </fieldset>
 
-        {value.role === 'santri' && (
+        {value.roles.includes('santri') && (
           <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <legend className="mb-2 text-xs font-semibold text-th-grey">Data santri</legend>
             <input type="text" aria-label="NIS" placeholder="NIS" value={value.nis} onChange={(e) => set({ nis: e.target.value })} className={inputClass} />
@@ -217,10 +230,10 @@ function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCan
           </fieldset>
         )}
 
-        {value.role === 'guru' && (
+        {value.roles.includes('guru') && (
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-xs font-semibold text-th-grey">Data guru</legend>
-            <input type="text" aria-label="NIP" placeholder="NIP (opsional)" value={value.nip} onChange={(e) => set({ nip: e.target.value })} disabled={!isSuperAdmin} className={inputClass} />
+            <input type="text" aria-label="NIP" placeholder="NIP (opsional)" value={value.nip} onChange={(e) => set({ nip: e.target.value })} disabled={!isManager} className={inputClass} />
             <p className="text-[11px] text-th-grey">Mata pelajaran yang diampu</p>
             <div className="flex flex-wrap gap-1.5">
               {master.subjects.length === 0 && <span className="text-xs text-th-grey">Belum ada mapel. Tambahkan di menu Data Master.</span>}
@@ -230,7 +243,7 @@ function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCan
                   <button
                     key={s.id}
                     type="button"
-                    disabled={!isSuperAdmin}
+                    disabled={!isManager}
                     onClick={() => toggleSubject(Number(s.id))}
                     className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition-all disabled:cursor-not-allowed ${active ? 'border-th-green-dark bg-th-green/30 text-ink' : 'border-line text-th-grey hover:bg-page'}`}
                   >
@@ -254,11 +267,11 @@ function UserForm({ value, onChange, master, isSuperAdmin, isSelf, saving, onCan
 function PermissionTable() {
   return (
     <section aria-label="Hak akses per role" className="overflow-x-auto rounded-2xl border border-line bg-primary">
-      <table className="w-full min-w-[560px] text-sm">
+      <table className="w-full min-w-[640px] text-sm">
         <thead>
           <tr className="bg-th-offgrey/20 text-left text-xs text-th-grey">
             <th className="p-3 font-medium">Hak akses</th>
-            {ROLES.map((r) => <th key={r} className="w-28 p-3 text-center font-medium">{ROLE_META[r].label}</th>)}
+            {ROLES.map((r) => <th key={r} className="w-24 p-3 text-center font-medium">{ROLE_META[r].label}</th>)}
           </tr>
         </thead>
         <tbody>
@@ -283,6 +296,7 @@ function PermissionTable() {
 function DataUser() {
   const currentUser = useCBTStore((state) => state.userData)
   const isSuperAdmin = currentUser?.role === 'super_admin'
+  const isManager = isManagerRole(currentUser?.role)
 
   const [users, setUsers] = useState([])
   const [master, setMaster] = useState({ classes: [], subjects: [] })
@@ -330,9 +344,9 @@ function DataUser() {
   }, [])
 
   const counts = useMemo(() => {
-    const c = { all: users.length, super_admin: 0, guru: 0, santri: 0, online: 0, suspended: 0 }
+    const c = { all: users.length, super_admin: 0, admin: 0, guru: 0, santri: 0, online: 0, suspended: 0 }
     users.forEach((u) => {
-      c[u.role] = (c[u.role] || 0) + 1
+      ;(u.roles || [u.role]).forEach((r) => { c[r] = (c[r] || 0) + 1 })
       if (u.is_online) c.online++
       if (u.status === 'suspended') c.suspended++
     })
@@ -344,7 +358,7 @@ function DataUser() {
     return users.filter((u) => {
       const matchSearch = !q || [u.nama_lengkap, u.username, u.email, u.nis, u.nip, u.kelas]
         .some((v) => String(v || '').toLowerCase().includes(q))
-      const matchRole = roleFilter === 'all' || u.role === roleFilter
+      const matchRole = roleFilter === 'all' || (u.roles || [u.role]).includes(roleFilter)
       const matchStatus = statusFilter === 'all'
         || (statusFilter === 'online' ? u.is_online : statusFilter === 'suspended' ? u.status === 'suspended' : u.status !== 'suspended')
       const matchClass = classFilter === 'all' || String(u.class_id) === String(classFilter)
@@ -358,8 +372,9 @@ function DataUser() {
 
   const subjectName = (id) => master.subjects.find((s) => Number(s.id) === Number(id))?.name
 
-  const canEdit = (u) => isSuperAdmin || u.role === 'santri'
-  const selectable = (u) => isSuperAdmin && u.id !== currentUser?.id
+  // can_manage dihitung server: Super Admin semua akun, Admin hanya akun guru/santri
+  const canEdit = (u) => Boolean(u.can_manage) || u.id === currentUser?.id
+  const selectable = (u) => isManager && Boolean(u.can_manage) && u.id !== currentUser?.id
 
   const changeFilter = (setter) => (value) => {
     setter(value)
@@ -374,7 +389,8 @@ function DataUser() {
 
   const openCreate = () => {
     setError('')
-    setForm({ ...emptyForm, role: roleFilter !== 'all' && (isSuperAdmin || roleFilter === 'santri') ? roleFilter : 'santri' })
+    const start = roleFilter !== 'all' && (isSuperAdmin || ['guru', 'santri'].includes(roleFilter)) ? roleFilter : 'santri'
+    setForm({ ...emptyForm, roles: [start], primary_role: start })
   }
 
   const openEdit = (u) => {
@@ -386,8 +402,10 @@ function DataUser() {
       nama_panggilan: u.nama_panggilan || '',
       email: u.email || '',
       username: u.username || '',
-      role: u.role || 'santri',
-      originalRole: u.role,
+      roles: sortRoles(u.roles || [u.role]),
+      primary_role: u.role,
+      originalRoles: sortRoles(u.roles || [u.role]).join(','),
+      originalPrimary: u.role,
       status: u.status === 'suspended' ? 'suspended' : 'active',
       nis: u.nis || '',
       nisn: u.nisn || '',
@@ -402,11 +420,11 @@ function DataUser() {
     setSaving(true)
     setError('')
     const f = form
-    const roleFields = f.role === 'santri'
-      ? { nis: f.nis, nisn: f.nisn, class_id: f.class_id }
-      : f.role === 'guru' && isSuperAdmin
-        ? { nip: f.nip, subject_ids: f.subject_ids }
-        : {}
+    const roleFields = {
+      ...(f.roles.includes('santri') ? { nis: f.nis, nisn: f.nisn, class_id: f.class_id } : {}),
+      ...(f.roles.includes('guru') && isManager ? { nip: f.nip, subject_ids: f.subject_ids } : {}),
+    }
+    const rolesChanged = sortRoles(f.roles).join(',') !== f.originalRoles || f.primary_role !== f.originalPrimary
     try {
       if (f.id) {
         await apiRequest('/users/manage.php', {
@@ -417,7 +435,7 @@ function DataUser() {
             nama_panggilan: f.nama_panggilan,
             email: f.email,
             ...(f.id !== currentUser?.id ? { status: f.status } : {}),
-            ...(isSuperAdmin && f.role !== f.originalRole ? { role: f.role } : {}),
+            ...(rolesChanged ? { roles: f.roles, primary_role: f.primary_role } : {}),
             ...(f.password ? { password: f.password } : {}),
             ...roleFields,
           },
@@ -427,7 +445,8 @@ function DataUser() {
         await apiRequest('/users/manage.php', {
           method: 'POST',
           body: {
-            role: f.role,
+            roles: f.roles,
+            primary_role: f.primary_role,
             nama_lengkap: f.nama_lengkap,
             nama_panggilan: f.nama_panggilan,
             email: f.email,
@@ -436,7 +455,7 @@ function DataUser() {
             ...roleFields,
           },
         })
-        flash(`${ROLE_META[f.role].label} ${f.nama_lengkap} ditambahkan.${f.password ? ` Password: ${f.password}` : ''}`)
+        flash(`${sortRoles(f.roles).map((r) => ROLE_META[r].label).join(' + ')} ${f.nama_lengkap} ditambahkan.${f.password ? ` Password: ${f.password}` : ''}`)
       }
       setForm(null)
       await fetchUsers()
@@ -524,12 +543,16 @@ function DataUser() {
   }
   const toggleSelect = (id) => setSelected(selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id])
 
-  const gridCols = `${isSuperAdmin ? '20px ' : ''}minmax(230px,2fr) 100px minmax(150px,1.4fr) 110px 120px 140px`
+  const gridCols = `${isManager ? '20px ' : ''}minmax(230px,2fr) 150px minmax(150px,1.4fr) 110px 120px 140px`
 
   const roleCards = [
     { key: 'all', label: 'Semua User', desc: `${counts.online} online · ${counts.suspended} suspended`, card: 'border-th-grey' },
     ...ROLES.map((r) => ({ key: r, label: ROLE_META[r].label, desc: ROLE_META[r].desc, card: ROLE_META[r].card })),
   ]
+
+  if (!isManager) {
+    return <p className="py-8 text-center text-sm text-th-grey">Halaman ini khusus Super Admin dan Admin.</p>
+  }
 
   return (
     <>
@@ -537,7 +560,7 @@ function DataUser() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="shrink-0 text-3xl font-bold font-title md:text-4xl">User & Role</h1>
-            <p className="text-sm text-th-grey">Kelola akun, role, dan hak akses pengguna.</p>
+            <p className="text-sm text-th-grey">Kelola akun, role, dan hak akses. Satu orang bisa memiliki beberapa role.</p>
           </div>
           <div className="flex gap-2">
             <ButtonUni type="button" onClick={() => setShowPermissions(!showPermissions)} className="h-10 rounded-lg border border-line bg-primary px-4 text-sm text-th-grey hover:bg-page">
@@ -549,12 +572,12 @@ function DataUser() {
               Import Santri
             </ButtonUni>
             <ButtonUni type="button" onClick={openCreate} className="h-10 shrink-0 rounded-lg bg-th-grey px-4 text-sm text-primary">
-              + Tambah {isSuperAdmin ? 'User' : 'Santri'}
+              + Tambah User
             </ButtonUni>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           {roleCards.map((c) => (
             <button
               key={c.key}
@@ -606,13 +629,13 @@ function DataUser() {
               {canEdit(u) && (
                 <button type="button" onClick={() => { setResetTarget(u); setResetPassword(randomPassword()) }} className="cursor-pointer rounded-lg bg-th-grey px-3 py-1.5 text-xs text-primary">Reset password</button>
               )}
-              <button type="button" onClick={() => handleDismissRequest(u)} className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs text-th-grey hover:bg-page">Abaikan</button>
+              {canEdit(u) && <button type="button" onClick={() => handleDismissRequest(u)} className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs text-th-grey hover:bg-page">Abaikan</button>}
             </div>
           ))}
         </section>
       )}
 
-      {isSuperAdmin && selected.length > 0 && (
+      {isManager && selected.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-primary px-4 py-2 text-sm">
           <span className="font-medium">{selected.length} user dipilih</span>
           <span className="flex-1" />
@@ -627,7 +650,7 @@ function DataUser() {
       <section aria-label="Daftar user" className="min-w-0 w-full overflow-x-auto">
         <div className="min-w-[900px]">
           <div className="grid items-center gap-4 rounded-t-2xl bg-th-offgrey/20 p-4 text-sm text-th-grey" style={{ gridTemplateColumns: gridCols }}>
-            {isSuperAdmin && <input type="checkbox" aria-label="Pilih semua di halaman ini" checked={allPageSelected} onChange={toggleSelectPage} />}
+            {isManager && <input type="checkbox" aria-label="Pilih semua di halaman ini" checked={allPageSelected} onChange={toggleSelectPage} />}
             <span>Nama & email</span>
             <span>Role</span>
             <span>Detail</span>
@@ -639,18 +662,19 @@ function DataUser() {
           {loading ? (
             <p className="rounded-b-2xl bg-primary py-8 text-center text-sm text-th-grey">Memuat data user...</p>
           ) : pageRows.length > 0 ? pageRows.map((u, index) => {
-            const detail = u.role === 'santri'
-              ? [u.kelas ? `Kelas ${u.kelas}` : 'Tanpa kelas', u.nis && `NIS ${u.nis}`].filter(Boolean).join(' · ')
-              : u.role === 'guru'
-                ? [u.nip && `NIP ${u.nip}`, (u.subject_ids || []).map(subjectName).filter(Boolean).join(', ') || 'Belum ada mapel'].filter(Boolean).join(' · ')
-                : 'Akses penuh'
+            const roles = sortRoles(u.roles || [u.role])
+            const detail = [
+              roles.includes('santri') && [u.kelas ? `Kelas ${u.kelas}` : 'Tanpa kelas', u.nis && `NIS ${u.nis}`].filter(Boolean).join(' · '),
+              roles.includes('guru') && [u.nip && `NIP ${u.nip}`, (u.subject_ids || []).map(subjectName).filter(Boolean).join(', ') || 'Belum ada mapel'].filter(Boolean).join(' · '),
+              !roles.includes('santri') && !roles.includes('guru') && (roles.includes('super_admin') ? 'Akses penuh' : 'Pengelola guru & santri'),
+            ].filter(Boolean).join(' | ')
             return (
               <div
                 key={u.id}
                 className={`grid items-center gap-4 border-t border-line bg-primary p-4 text-sm ${index === pageRows.length - 1 ? 'rounded-b-2xl' : ''}`}
                 style={{ gridTemplateColumns: gridCols }}
               >
-                {isSuperAdmin && (
+                {isManager && (
                   <input type="checkbox" aria-label={`Pilih ${u.nama_lengkap}`} disabled={!selectable(u)} checked={selected.includes(u.id)} onChange={() => toggleSelect(u.id)} />
                 )}
                 <div className="flex min-w-0 items-center gap-3">
@@ -665,7 +689,9 @@ function DataUser() {
                     <p className="truncate text-xs text-th-grey" title={u.email || ''}>@{u.username}{u.email ? ` · ${u.email}` : ''}</p>
                   </div>
                 </div>
-                <RoleBadge role={u.role} />
+                <div className="flex flex-wrap gap-1">
+                  {roles.map((r) => <RoleBadge key={r} role={r} primary={roles.length > 1 && r === u.role} />)}
+                </div>
                 <span className="truncate text-xs text-th-grey" title={detail}>{detail}</span>
                 <StatusBadge status={u.status} online={u.is_online} />
                 <span className="text-xs text-th-grey">{formatDate(u.last_login_at)}</span>
@@ -683,14 +709,13 @@ function DataUser() {
                           type="button"
                           aria-label={u.status === 'suspended' ? `Aktifkan ${u.nama_lengkap}` : `Suspend ${u.nama_lengkap}`}
                           title={u.status === 'suspended' ? 'Aktifkan' : 'Suspend'}
-                          disabled={!isSuperAdmin && u.status === 'suspended'}
                           onClick={() => handleToggleStatus(u)}
                           className="cursor-pointer rounded-lg border border-line p-2 text-th-grey hover:bg-page disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <i className={`fi ${u.status === 'suspended' ? 'fi-rr-check-circle' : 'fi-rr-ban'}`} aria-hidden="true" />
                         </button>
                       )}
-                      {isSuperAdmin && u.id !== currentUser?.id && (
+                      {isManager && u.id !== currentUser?.id && (
                         <button type="button" aria-label={`Hapus ${u.nama_lengkap}`} title="Hapus" onClick={() => setConfirm({ type: 'delete', user: u, title: 'Hapus user?', message: `${u.nama_lengkap} beserta data terkait tidak bisa dikembalikan.`, label: 'Ya, Hapus' })} className="cursor-pointer rounded-lg border border-line p-2 text-th-rose-darker hover:bg-page">
                           <i className="fi fi-rr-trash" aria-hidden="true" />
                         </button>
@@ -725,6 +750,7 @@ function DataUser() {
           onChange={setForm}
           master={master}
           isSuperAdmin={isSuperAdmin}
+          isManager={isManager}
           isSelf={form.id === currentUser?.id}
           saving={saving}
           onCancel={() => setForm(null)}

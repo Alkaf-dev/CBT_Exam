@@ -32,6 +32,10 @@ if ($user['status'] === 'suspended') {
 
 session_regenerate_id(true);
 $_SESSION['uid'] = (int) $user['id'];
+// Mulai dengan role utama; user dengan beberapa role bisa berganti lewat auth/switch_role.php
+$_SESSION['active_role'] = $user['role'];
+$user['primary_role'] = $user['role'];
+$user['roles'] = userRoles((int) $user['id'], (string) $user['role']);
 
 // Password lemah (mis. "123") wajib diganti sebelum aplikasi bisa dipakai
 if (strlen($password) < 6 && (int) ($user['must_change_password'] ?? 0) === 0) {
@@ -42,7 +46,7 @@ if (strlen($password) < 6 && (int) ($user['must_change_password'] ?? 0) === 0) {
 $upd = db()->prepare('UPDATE users SET last_login_at = NOW(), last_active_at = NOW() WHERE id = ?');
 $upd->execute([(int) $user['id']]);
 
-if ($user['role'] !== 'santri') {
+if ($user['roles'] !== ['santri']) {
     auditLog('login', 'Login ' . $user['nama_lengkap'] . ' (@' . $user['username'] . ')', 'user', (int) $user['id'], (int) $user['id']);
 }
 

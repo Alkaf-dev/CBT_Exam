@@ -26,11 +26,12 @@ if ($method === 'GET') {
                      ORDER BY er.id DESC LIMIT 1) AS nilai
             FROM exams e
             LEFT JOIN subjects s ON s.id = e.subject_id
-            WHERE e.deleted_at IS NULL
+            WHERE e.deleted_at IS NULL" . ($user['role'] === 'guru' ? ' AND e.created_by = ?' : '') . "
             ORDER BY e.tanggal DESC, e.id DESC";
 
     $stmt = db()->prepare($sql);
-    $stmt->execute([$studentId, $studentId]);
+    // Guru hanya melihat ujian miliknya; Super Admin & Admin melihat semua
+    $stmt->execute($user['role'] === 'guru' ? [$studentId, $studentId, $uid] : [$studentId, $studentId]);
     $rows = $stmt->fetchAll();
 
     $isStudent = $user['role'] === 'santri';
@@ -92,8 +93,15 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
         }
 
         $semesterId = (int) input('semester_id', activeSemesterId());
-        $createdBy = (int) input('created_by', $user['id']);
-        $teacherId = input('teacher_id');
+        // Guru selalu menjadi pemilik ujian yang dibuatnya; pengelola boleh menunjuk guru lain
+        $createdBy = isManager($user) ? (int) input('created_by', $user['id']) : (int) $user['id'];
+        // Pengelola bisa langsung menugaskan ujian ke seorang guru (teacher_id = teachers.id)
+        $teacherId = (int) input('teacher_id', 0);
+        if (isManager($user) && $teacherId > 0) {
+            $tu = db()->prepare('SELECT user_id FROM teachers WHERE id = ? LIMIT 1');
+            $tu->execute([$teacherId]);
+            $createdBy = (int) ($tu->fetchColumn() ?: $createdBy);
+        }
 
         db()->beginTransaction();
         try {
@@ -135,6 +143,7 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
     if ($id <= 0) {
         fail('id wajib diisi.');
     }
+    requireExamAccess($user, $id);
 
     db()->beginTransaction();
     try {
@@ -201,6 +210,7 @@ if ($method === 'DELETE') {
     if ($id <= 0) {
         fail('id wajib diisi.');
     }
+    requireExamAccess($user, $id);
     db()->prepare('UPDATE exams SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?')->execute([$id]);
     auditLog('exam_delete', 'Menghapus ujian #' . $id, 'exam', (int) $id);
     ok(null, 'Ujian dihapus.');

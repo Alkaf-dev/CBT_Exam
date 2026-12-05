@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ButtonUni } from '../../components/atom/Button'
 import { useCBTStore } from '../../data/store/useCBTStore'
 import { apiRequest } from '../../api/client'
+import { isManagerRole } from '../../data/roles'
 
 const inputClass = 'h-10 rounded-lg border border-line bg-primary px-3 text-xs'
 
@@ -113,7 +114,8 @@ function MasterForm({ section, value, master, saving, onChange, onCancel, onSubm
 
 function DataMaster() {
   const currentUser = useCBTStore((state) => state.userData)
-  const isSuperAdmin = currentUser?.role === 'super_admin'
+  // Super Admin & Admin = pengelola
+  const isSuperAdmin = isManagerRole(currentUser?.role)
 
   const [master, setMaster] = useState(emptyMaster)
   const [loading, setLoading] = useState(true)

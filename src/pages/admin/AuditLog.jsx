@@ -7,6 +7,7 @@ const ACTION_GROUPS = [
   { value: '', label: 'Semua aktivitas' },
   { value: 'login', label: 'Login' },
   { value: 'user_', label: 'Perubahan user' },
+  { value: 'role_', label: 'Ganti role aktif' },
   { value: 'password', label: 'Password' },
   { value: 'exam_', label: 'Ujian' },
   { value: 'question', label: 'Soal' },
@@ -16,6 +17,7 @@ const ACTION_GROUPS = [
 
 const ACTION_STYLE = {
   login: 'bg-th-blue/30 text-th-blue-darker',
+  role: 'bg-th-purple/30 text-ink',
   user: 'bg-th-purple/30 text-ink',
   password: 'bg-th-yellow/40 text-ink',
   exam: 'bg-th-green/30 text-ink',
@@ -34,6 +36,7 @@ const ACTION_LABEL = {
   user_bulk_status: 'Status massal',
   user_status: 'Status user',
   user_role_change: 'Ubah role',
+  role_switch: 'Ganti role aktif',
   user_unsuspend: 'Aktifkan santri',
   user_import: 'Impor santri',
   user_require_password_change: 'Wajib ganti password',

@@ -6,6 +6,7 @@ import { useCBTStore } from '../data/store/useCBTStore'
 import EditIcon from '../assets/edit-outlined-fancy-custom-icon.svg'
 import { useTransitionNavigate } from '../context/TransitionContext'
 import { apiRequest } from '../api/client'
+import { ROLE_LABEL, homeForRole } from '../data/roles'
 
 const studentNavigationLinks = [
   { title: 'Dashboard', icon: 'fi-rr-house-blank', activeIcon: 'fi-sr-house-blank', to: '/' },
@@ -22,6 +23,8 @@ export function ThemeLayout({ navLinks = studentNavigationLinks }) {
   const userData = useCBTStore((state) => state.userData)
   const setUserData = useCBTStore((state) => state.setUserData)
   const logout = useCBTStore((state) => state.logout)
+  const switchRole = useCBTStore((state) => state.switchRole)
+  const [switchingRole, setSwitchingRole] = useState(false)
   const transitionNavigate = useTransitionNavigate()
   const avatarInputRef = useRef(null)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
@@ -54,7 +57,21 @@ export function ThemeLayout({ navLinks = studentNavigationLinks }) {
     ? (userData?.nama?.lengkap || userData?.nama?.panggilan)
     : (userData?.nama || 'Muhammad Akram Almairasasd')
 
-  const roleLabel = { super_admin: 'Super Admin', guru: 'Guru' }[userData?.role]
+  const roleLabel = userData?.role !== 'santri' ? ROLE_LABEL[userData?.role] : null
+  const userRoles = userData?.roles || []
+
+  const handleSwitchRole = async (role) => {
+    if (role === userData?.role || switchingRole) return
+    setSwitchingRole(true)
+    const result = await switchRole(role)
+    setSwitchingRole(false)
+    if (!result.success) {
+      alert(result.message)
+      return
+    }
+    setOpenProfilePopup(false)
+    transitionNavigate(homeForRole(result.role))
+  }
   const kelasUser = roleLabel
     || (userData?.kelas
       ? (userData.kelas.toString().startsWith('Kelas') ? userData.kelas : `Kelas ${userData.kelas}`)
@@ -168,6 +185,31 @@ export function ThemeLayout({ navLinks = studentNavigationLinks }) {
                     <p className="mt-1 break-all text-sm text-th-grey">{userData?.email}</p>
                   </div>
                 </div>
+
+                {userRoles.length > 1 && (
+                  <div className="border-t border-th-offgrey px-6 py-4">
+                    <p className="mb-2 text-xs text-th-grey">Masuk sebagai</p>
+                    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Pilih role aktif">
+                      {userRoles.map((role) => {
+                        const active = role === userData?.role
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={switchingRole}
+                            onClick={() => handleSwitchRole(role)}
+                            className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors disabled:cursor-wait ${active ? 'border-th-blue-dark bg-th-blue/30 font-medium text-ink' : 'border-line text-th-grey hover:bg-page'}`}
+                          >
+                            {active && <i className="fi fi-rr-check mr-1 text-[10px]" aria-hidden="true" />}
+                            {ROLE_LABEL[role]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <Link to="/change-password" className="cursor-pointer w-full flex items-center gap-4 px-6 py-4 text-xs text-th-grey border-t border-th-offgrey">

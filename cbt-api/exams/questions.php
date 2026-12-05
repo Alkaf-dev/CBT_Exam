@@ -63,6 +63,10 @@ if ($method === 'GET') {
     }
 
     $isStudent = !isStaff($user);
+    if (!$isStudent) {
+        // Soal lengkap dengan kunci: guru hanya untuk ujian miliknya
+        requireExamAccess($user, $examId);
+    }
     if ($isStudent) {
         // Santri hanya boleh melihat soal saat ujiannya bisa/sedang dikerjakan
         $sid = studentIdForUser((int) $user['id']) ?? -1;
@@ -112,6 +116,7 @@ if ($method === 'POST') {
     if (!$chk->fetch()) {
         fail('Ujian tidak ditemukan.', 404);
     }
+    requireExamAccess($user, $examId);
 
     $questions = input('questions', []);
     if (!is_array($questions)) {
@@ -214,6 +219,9 @@ if ($method === 'DELETE') {
     if ($id <= 0) {
         fail('id wajib diisi.');
     }
+    $qe = db()->prepare('SELECT exam_id FROM questions WHERE id = ? LIMIT 1');
+    $qe->execute([$id]);
+    requireExamAccess($user, (int) $qe->fetchColumn());
     db()->beginTransaction();
     try {
         db()->prepare('DELETE FROM question_options WHERE question_id = ?')->execute([$id]);

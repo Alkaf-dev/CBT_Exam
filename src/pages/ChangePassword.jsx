@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { ButtonUni } from '../components/atom/Button'
 import { useCBTStore } from '../data/store/useCBTStore'
 import { useTransitionNavigate } from '../context/TransitionContext'
+import { homeForRole } from '../data/roles'
 
 const inputClass = 'h-10 w-full rounded-lg border border-line bg-primary px-4 pr-11 text-xs font-normal text-ink outline-none placeholder:text-th-offgrey focus:border-th-grey'
 
@@ -53,7 +54,6 @@ function ChangePassword() {
     if (!isAuthenticated) checkAuth()
   }, [isAuthenticated, checkAuth])
 
-  const homeFor = (role) => (['super_admin', 'guru'].includes(role) ? '/admin' : '/')
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -76,7 +76,7 @@ function ChangePassword() {
       setOldPassword('')
       setNewPassword('')
       setConfirmPassword('')
-      setTimeout(() => transitionNavigate(homeFor(result.role)), 1200)
+      setTimeout(() => transitionNavigate(homeForRole(result.role)), 1200)
     }
   }
 
@@ -129,7 +129,7 @@ function ChangePassword() {
               Logout
             </button>
           ) : (
-            <Link to={homeFor(userData?.role)} className="flex h-12 w-32 items-center justify-center rounded-2xl border border-line bg-primary font-medium text-th-grey">
+            <Link to={homeForRole(userData?.role)} className="flex h-12 w-32 items-center justify-center rounded-2xl border border-line bg-primary font-medium text-th-grey">
               Batal
             </Link>
           )}

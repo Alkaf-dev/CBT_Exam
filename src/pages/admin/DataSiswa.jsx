@@ -7,6 +7,7 @@ import RekapUjian from '../RekapUjian'
 import BackIcon from '../../components/atom/CustomIcons'
 import { useCBTStore } from '../../data/store/useCBTStore'
 import { apiRequest } from '../../api/client'
+import { isManagerRole } from '../../data/roles'
 const DEFAULT_AVATAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23e5e7eb'/%3E%3Ccircle cx='32' cy='24' r='12' fill='%239ca3af'/%3E%3Cellipse cx='32' cy='56' rx='20' ry='14' fill='%239ca3af'/%3E%3C/svg%3E"
 
 function StudentHeading({ siswa, onBack }) {
@@ -138,7 +139,8 @@ function ViolationHistory({ siswa, onBack }) {
 
 function DataSiswa({ mode = 'overview' }) {
   const userData = useCBTStore((state) => state.userData)
-  const isSuperAdmin = userData?.role === 'super_admin'
+  // Super Admin & Admin = pengelola
+  const isSuperAdmin = isManagerRole(userData?.role)
   const isNilaiPage = mode === 'nilai'
   const [roleTab, setRoleTab] = useState('santri')
   const [gradeFiltersVisible, setGradeFiltersVisible] = useState(false)
@@ -641,10 +643,10 @@ function DataSiswa({ mode = 'overview' }) {
                 <SiswaListItem
                   key={item.id || item.nis}
                   siswa={item}
-                  onActivate={handleActivateStudent}
+                  onActivate={isSuperAdmin ? handleActivateStudent : undefined}
                   onRecap={(student) => showDetail(student, 'recap')}
                   onViolations={(student) => showDetail(student, 'violations')}
-                  onDelete={setDeleteTarget}
+                  onDelete={isSuperAdmin ? setDeleteTarget : undefined}
                   className={index === filteredSiswa.length - 1 ? 'rounded-b-2xl' : ''}
                 />
               )) : (
