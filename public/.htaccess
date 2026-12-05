@@ -1,6 +1,14 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  # Tolak akses ke file/folder proyek yang tidak boleh terbuka di web
+  # (salinan database, kode sumber, konfigurasi, dependensi)
+  RewriteRule ^(database|src|node_modules|dist|public|\.git)(/|$) - [F,L]
+  RewriteRule (^|/)(\.env[^/]*|\.git[^/]*|README\.md|package(-lock)?\.json|vite\.config\.js|eslint\.config\.js)$ - [F,L]
+  RewriteRule \.(sql|sql\.gz|zip|bak|log)$ - [F,L]
+
+  # Aplikasi satu halaman: semua alamat lain diarahkan ke index.html
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteCond %{REQUEST_URI} !^/cbt-api/
