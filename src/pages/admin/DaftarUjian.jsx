@@ -338,7 +338,44 @@ const STATUS_OPTIONS = [
   { value: 'selesai', label: 'Selesai', desc: 'Ditutup, siap dikoreksi' },
 ]
 
-const filterSelectClass = 'h-10 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey'
+// Urutkan kelas menurut tingkat (VII, VIII, IX, X, XI, XII), lalu rombel (A, B)
+const ROMAWI = { I: 1, V: 5, X: 10 }
+const tingkatKelas = (name) => {
+  const r = String(name).trim().split(/\s+/)[0].toUpperCase()
+  if (!/^[IVX]+$/.test(r)) return Number.parseInt(r, 10) || 99
+  return [...r].reduce((sum, ch, i, arr) => (ROMAWI[ch] < (ROMAWI[arr[i + 1]] || 0) ? sum - ROMAWI[ch] : sum + ROMAWI[ch]), 0)
+}
+const compareKelas = (a, b) => tingkatKelas(a.name) - tingkatKelas(b.name) || String(a.name).localeCompare(String(b.name))
+
+// Baris filter berbentuk chip; semua chip berukuran sama agar rapi & simetris
+function FilterChips({ label, value, onChange, options }) {
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+      <span className="w-16 shrink-0 pt-2 text-sm font-medium text-th-grey">{label}</span>
+      <div role="group" aria-label={`Filter ${label.toLowerCase()}`} className="flex flex-wrap gap-2">
+        {options.map((o) => {
+          const active = value === o.value
+          return (
+            <button
+              key={o.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(o.value)}
+              title={o.label}
+              className={`h-9 w-28 cursor-pointer truncate rounded-full border px-3 text-sm transition-colors ${
+                active
+                  ? 'border-th-blue-dark bg-th-blue font-medium text-th-blue-darker'
+                  : 'border-line bg-primary text-th-grey hover:bg-page'
+              }`}
+            >
+              {o.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 // Aktivasi ujian (status, tanggal, sesi jam) — khusus Super Admin
 function ExamActivationDialog({ exam, onClose, onSaved }) {
@@ -552,40 +589,38 @@ function DaftarUjian() {
         </div>
       </header>
 
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div className="flex flex-col gap-4">
         <SearchBar
           placeholder="Cari Mapel..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="h-10 w-full md:max-w-none md:flex-1"
+          className="h-10 w-full md:max-w-none"
         />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="Filter tipe ujian" value={tipeFilter} onChange={(e) => setTipeFilter(e.target.value)} className={filterSelectClass}>
-            <option value="Semua">Semua Tipe</option>
-            <option value="STS">STS</option>
-            <option value="SAS">SAS</option>
-            <option value="UH">UH</option>
-          </select>
-
-          <select
-            aria-label="Filter kelas"
+        <div className="flex flex-col gap-3">
+          <FilterChips
+            label="Tipe"
+            value={tipeFilter}
+            onChange={setTipeFilter}
+            options={[{ value: 'Semua', label: 'Semua' }, ...['STS', 'SAS', 'UH'].map((t) => ({ value: t, label: t }))]}
+          />
+          <FilterChips
+            label="Kelas"
             value={kelasFilter}
-            onChange={(e) => setKelasFilter(e.target.value)}
-            className={filterSelectClass}
-          >
-            <option value="Semua">Semua Kelas</option>
-            {classes.map((c) => (
-              <option key={c.id} value={c.name}>Kelas {c.name}</option>
-            ))}
-          </select>
-
-          <select aria-label="Filter status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={filterSelectClass}>
-            <option value="Semua">Semua Status</option>
-            <option value="draft">Draft</option>
-            <option value="aktif">Berlangsung</option>
-            <option value="selesai">Selesai / Koreksi</option>
-          </select>
+            onChange={setKelasFilter}
+            options={[{ value: 'Semua', label: 'Semua' }, ...[...classes].sort(compareKelas).map((c) => ({ value: c.name, label: c.name }))]}
+          />
+          <FilterChips
+            label="Status"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { value: 'Semua', label: 'Semua' },
+              { value: 'draft', label: 'Draft' },
+              { value: 'aktif', label: 'Berlangsung' },
+              { value: 'selesai', label: 'Selesai' },
+            ]}
+          />
         </div>
       </div>
 
