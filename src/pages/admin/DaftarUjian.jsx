@@ -626,8 +626,12 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
     primary = { label: 'Lihat Hasil', icon: 'fi-rr-chart-histogram', run: () => onOpen(exam, 'jawaban') }
   }
 
-  const secondaryClass = 'flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page'
+  const secondaryClass = 'flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page'
   const iconClass = 'flex size-10 cursor-pointer items-center justify-center rounded-xl border border-line bg-primary text-th-grey hover:bg-page hover:text-ink'
+  // Draft: tombol utama sudah "Isi/Kelola Soal" (kecuali saat tombol utamanya Aktivasi)
+  const showSoal = stage !== 'draft' || (adaSoal && canActivate)
+  const showJadwal = stage !== 'draft'
+  const showUnduh = stage === 'koreksi' || stage === 'selesai'
 
   return (
     <CardUni className="flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -644,30 +648,26 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
             {Number(exam.jumlah_soal) || 0} soal{Number(exam.jumlah_peserta) > 0 ? ` · ${exam.jumlah_peserta} peserta` : ''}
           </span>
           {note && <span className="text-xs font-medium text-th-grey">{note}</span>}
+          {stage === 'berlangsung' && Number(exam.perlu_koreksi) > 0 && (
+            <button type="button" onClick={() => onKoreksi(exam)} className="flex cursor-pointer items-center gap-1 text-xs font-medium text-th-blue-darker underline underline-offset-2">
+              <i className="fi fi-rr-pen-clip text-[10px]" aria-hidden="true" /> Koreksi {exam.perlu_koreksi} jawaban
+            </button>
+          )}
         </div>
       </div>
+      {/* Slot tombol tetap: posisi & lebar sama di setiap baris (slot kosong tetap memakan tempat) */}
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {stage === 'berlangsung' && Number(exam.perlu_koreksi) > 0 && (
-          <button type="button" onClick={() => onKoreksi(exam)} className={secondaryClass}>
-            <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Koreksi ({exam.perlu_koreksi})
-          </button>
-        )}
-        {stage !== 'draft' && (
-          <button type="button" onClick={() => onOpen(exam, 'pertanyaan')} className={secondaryClass} title="Lihat / ubah soal">
+        {showSoal ? (
+          <button type="button" onClick={() => onOpen(exam, 'pertanyaan')} className={`${secondaryClass} w-24`} title="Lihat / ubah soal">
             <i className="fi fi-rr-document" aria-hidden="true" /> Soal
           </button>
-        )}
-        {canActivate && stage !== 'draft' && (
-          <button type="button" onClick={() => onActivate(exam)} className={secondaryClass}>
+        ) : <span aria-hidden="true" className="hidden w-24 md:block" />}
+        {canActivate && (showJadwal ? (
+          <button type="button" onClick={() => onActivate(exam)} className={`${secondaryClass} w-28`}>
             <i className="fi fi-rr-calendar-clock" aria-hidden="true" /> Jadwal
           </button>
-        )}
-        {stage === 'draft' && adaSoal && canActivate && (
-          <button type="button" onClick={() => onOpen(exam, 'pertanyaan')} className={secondaryClass}>
-            <i className="fi fi-rr-pen-clip" aria-hidden="true" /> Soal
-          </button>
-        )}
-        {(stage === 'koreksi' || stage === 'selesai') && (
+        ) : <span aria-hidden="true" className="hidden w-28 md:block" />)}
+        {showUnduh ? (
           <button
             type="button"
             onClick={() => onExport(exam)}
@@ -677,7 +677,7 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
           >
             <i className="fi fi-rr-file-export" aria-hidden="true" />
           </button>
-        )}
+        ) : <span aria-hidden="true" className="hidden size-10 md:block" />}
         <button
           type="button"
           onClick={() => onDuplicate(exam)}
@@ -701,7 +701,7 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
         <button
           type="button"
           onClick={primary.run}
-          className="flex h-10 min-w-36 cursor-pointer items-center justify-center gap-2 rounded-xl border border-th-blue-dark bg-th-blue px-4 text-sm font-semibold text-th-blue-darker hover:brightness-95"
+          className="flex h-10 w-52 cursor-pointer items-center justify-center gap-2 rounded-xl border border-th-blue-dark bg-th-blue px-4 text-sm font-semibold text-th-blue-darker hover:brightness-95"
         >
           <i className={`fi ${primary.icon}`} aria-hidden="true" />
           {primary.label}
