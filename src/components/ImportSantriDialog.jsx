@@ -25,7 +25,7 @@ async function downloadSantriTemplate(classes = []) {
     ['nama_lengkap dan nis wajib diisi.'],
     ['email boleh kosong. Jika diisi, username = bagian sebelum @; jika kosong, username = NIS.'],
     ['kelas harus sama dengan nama kelas di menu Data Master (contoh: ' + contoh + '). Kosongkan jika belum ada kelas.'],
-    ['password boleh kosong: password awal = 123. Santri wajib menggantinya saat login pertama.'],
+    ['password boleh kosong: password awal = 123. Santri bisa menggantinya sendiri setelah login.'],
     ['Hapus baris contoh sebelum mengimpor.'],
     [''],
     ['Daftar kelas yang tersedia:'],

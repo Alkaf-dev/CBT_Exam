@@ -322,11 +322,11 @@ try {
     check('Admin bisa mengubah ujian milik guru', $st === 200, "status $st");
 
     echo PHP_EOL . "Wajib ganti password" . PHP_EOL;
-    $weakUser = $mkUser('lemah', 'santri');
+    $weakUser = $mkUser('lemah', 'guru');
     $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([password_hash('123', PASSWORD_BCRYPT), $weakUser]);
     $w = [];
     [$st, $res] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_lemah", 'password' => '123'], $w);
-    check('Login password lemah ditandai wajib ganti', $st === 200 && ($res['data']['user']['must_change_password'] ?? false) === true, "status $st");
+    check('Login staf dengan password lemah ditandai wajib ganti', $st === 200 && ($res['data']['user']['must_change_password'] ?? false) === true, "status $st");
     [$st, $res] = http('GET', "$base/exams/manage.php", null, $w);
     check('Endpoint lain diblokir sebelum ganti password', $st === 403 && ($res['data']['must_change_password'] ?? false) === true, "status $st");
     [$st] = http('GET', "$base/auth/me.php", null, $w);
@@ -347,7 +347,12 @@ try {
     check('Admin melihat permintaan reset', !empty($row['reset_requested_at']));
     [$st] = http('PUT', "$base/users/manage.php", ['id' => $santriUser, 'password' => 'Sementara1'], $a);
     $after = $pdo->query("SELECT u.must_change_password, (SELECT COUNT(*) FROM password_reset_requests WHERE user_id = u.id AND status = 'pending') AS pending FROM users u WHERE u.id = $santriUser")->fetch();
-    check('Reset oleh admin: wajib ganti & permintaan selesai', $st === 200 && (int) $after['must_change_password'] === 1 && (int) $after['pending'] === 0, "status $st");
+    check('Reset oleh admin: santri tidak dipaksa ganti & permintaan selesai', $st === 200 && (int) $after['must_change_password'] === 0 && (int) $after['pending'] === 0, "status $st");
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([password_hash('123', PASSWORD_BCRYPT), $santriUser]);
+    $s123 = [];
+    [$st, $res] = http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_santri", 'password' => '123'], $s123);
+    [$st2] = http('GET', "$base/exams/manage.php", null, $s123);
+    check('Santri bisa login dengan 123 tanpa dipaksa ganti password', $st === 200 && ($res['data']['user']['must_change_password'] ?? true) === false && $st2 === 200, "status $st / $st2");
     $pdo->prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?')->execute([$hash, $santriUser]);
 
     echo PHP_EOL . "Import santri" . PHP_EOL;
@@ -368,7 +373,8 @@ try {
     foreach ($imported as $imp) {
         $created['users'][] = (int) $imp['id'];
     }
-    check('Impor menyimpan 2 santri dengan kelas & wajib ganti password', $st === 200 && count($imported) === 2 && (int) $imported[0]['class_id'] === $classA && (int) $imported[1]['class_id'] === $classB && (int) $imported[0]['must_change_password'] === 1, "status $st, jumlah " . count($imported));
+    $pw123 = $imported ? password_verify('123', (string) $pdo->query('SELECT password_hash FROM users WHERE id = ' . (int) $imported[0]['id'])->fetchColumn()) : false;
+    check('Impor menyimpan 2 santri dengan kelas, password 123, tanpa paksa ganti', $st === 200 && count($imported) === 2 && (int) $imported[0]['class_id'] === $classA && (int) $imported[1]['class_id'] === $classB && (int) $imported[0]['must_change_password'] === 0 && $pw123, "status $st, jumlah " . count($imported));
     [$st] = http('POST', "$base/users/import.php", ['rows' => $importRows, 'dry_run' => true], $s);
     check('Santri tidak bisa impor', $st === 403, "status $st");
 

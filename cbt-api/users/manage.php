@@ -193,7 +193,7 @@ if ($method === 'POST') {
     db()->beginTransaction();
     try {
         $ins = db()->prepare('INSERT INTO users (username, email, password_hash, role, nama_lengkap, nama_panggilan, status, must_change_password)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, 1)');
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         $ins->execute([
             $username,
             $email,
@@ -202,6 +202,7 @@ if ($method === 'POST') {
             $namaLengkap,
             $namaPanggilan,
             'active',
+            $roles === ['santri'] ? 0 : 1, // santri tidak dipaksa ganti password
         ]);
         $userId = (int) db()->lastInsertId();
 
@@ -358,8 +359,9 @@ if ($method === 'PUT' || $method === 'PATCH') {
     if ($passwordReset) {
         $fields[] = 'password_hash = ?';
         $values[] = password_hash($pw, PASSWORD_BCRYPT);
-        if ($id !== (int) $user['id']) {
-            // Password dari admin hanya sementara: user wajib menggantinya saat login
+        if ($id !== (int) $user['id'] && $rolesOf($id, $targetRole === false ? null : (string) $targetRole) !== ['santri']) {
+            // Password dari admin untuk staf hanya sementara: wajib diganti saat login.
+            // Santri tidak dipaksa; mereka bisa menggantinya sendiri lewat menu profil.
             $fields[] = 'must_change_password = 1';
         }
     }

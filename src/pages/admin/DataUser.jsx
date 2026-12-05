@@ -214,7 +214,7 @@ function UserForm({ value, onChange, master, isSuperAdmin, isManager, isSelf, sa
           </div>
           {!isEdit && !value.password && (
             <p className="text-[11px] text-th-grey sm:col-span-2">
-              Password otomatis: santri = <code>123</code>, lainnya = <code>GuruCBT2026!</code>. User wajib menggantinya saat login pertama.
+              Password otomatis: santri = <code>123</code> (bisa diganti sendiri), lainnya = <code>GuruCBT2026!</code> (wajib diganti saat login pertama).
             </p>
           )}
           {isEdit && (
@@ -496,7 +496,7 @@ function DataUser() {
     setError('')
     try {
       await apiRequest('/users/manage.php', { method: 'PUT', body: { id: resetTarget.id, password: resetPassword } })
-      flash(`Password ${resetTarget.nama_lengkap} direset menjadi: ${resetPassword} (wajib diganti saat login)`)
+      flash(`Password ${resetTarget.nama_lengkap} direset menjadi: ${resetPassword} `)
       setResetTarget(null)
       await fetchUsers()
     } catch (err) {
@@ -770,7 +770,7 @@ function DataUser() {
       {resetTarget && (
         <Modal title={`Reset password ${resetTarget.nama_lengkap}`} onClose={() => setResetTarget(null)}>
           <form onSubmit={handleResetPassword} className="flex flex-col gap-3">
-            <p className="text-xs text-th-grey">Berikan password sementara ini kepada user. Saat login nanti, user akan diminta membuat password baru.</p>
+            <p className="text-xs text-th-grey">Berikan password ini kepada user. Guru/admin akan diminta membuat password baru saat login; santri bisa menggantinya sendiri lewat menu profil.</p>
             <div className="flex gap-2">
               <input type="text" aria-label="Password baru" required value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className={inputClass} />
               <button type="button" onClick={() => setResetPassword(randomPassword())} className="shrink-0 cursor-pointer rounded-lg border border-line px-3 text-xs text-th-grey hover:bg-page">Acak lagi</button>

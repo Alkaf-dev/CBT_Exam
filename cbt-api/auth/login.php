@@ -37,8 +37,9 @@ $_SESSION['active_role'] = $user['role'];
 $user['primary_role'] = $user['role'];
 $user['roles'] = userRoles((int) $user['id'], (string) $user['role']);
 
-// Password lemah (mis. "123") wajib diganti sebelum aplikasi bisa dipakai
-if (strlen($password) < 6 && (int) ($user['must_change_password'] ?? 0) === 0) {
+// Password lemah (mis. "123") wajib diganti sebelum aplikasi bisa dipakai — khusus akun staf.
+// Santri boleh tetap memakai password awal (123) dan menggantinya sendiri kapan saja.
+if (strlen($password) < 6 && $user['roles'] !== ['santri'] && (int) ($user['must_change_password'] ?? 0) === 0) {
     $user['must_change_password'] = 1;
     db()->prepare('UPDATE users SET must_change_password = 1 WHERE id = ?')->execute([(int) $user['id']]);
 }

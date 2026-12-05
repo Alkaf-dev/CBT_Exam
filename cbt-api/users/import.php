@@ -119,7 +119,7 @@ if (empty($valid)) {
 db()->beginTransaction();
 try {
     $insUser = db()->prepare("INSERT INTO users (username, email, password_hash, role, nama_lengkap, nama_panggilan, status, must_change_password)
-                              VALUES (?, ?, ?, 'santri', ?, ?, 'active', 1)");
+                              VALUES (?, ?, ?, 'santri', ?, ?, 'active', 0)");
     $insStudent = db()->prepare('INSERT INTO students (user_id, class_id, nis, nisn) VALUES (?, ?, ?, ?)');
     $insRole = db()->prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'santri')");
     foreach ($valid as $v) {
