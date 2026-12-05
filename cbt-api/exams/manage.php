@@ -75,10 +75,13 @@ if ($method === 'GET') {
 if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
     requireAdmin();
 
+    // Saat mengubah (PUT), mapel & kelas opsional: tidak dikirim = tidak diubah
+    // (dipakai dialog aktivasi yang hanya mengubah jadwal & status)
     $subjectId = (int) input('subject_id', 0);
-    if ($subjectId <= 0) {
+    if ($subjectId <= 0 && ($method === 'POST' || input('subject_id') !== null)) {
         fail('subject_id wajib diisi.');
     }
+    $classIdsGiven = input('class_ids') !== null;
 
     $classIds = input('class_ids', []);
     if (!is_array($classIds)) {
@@ -157,8 +160,12 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
 
     db()->beginTransaction();
     try {
-        $fields = ['subject_id = ?'];
-        $values = [$subjectId];
+        $fields = [];
+        $values = [];
+        if ($subjectId > 0) {
+            $fields[] = 'subject_id = ?';
+            $values[] = $subjectId;
+        }
         $optional = [
             'judul' => fn($v) => trim((string) $v),
             'tipe' => fn($v) => trim((string) $v),
@@ -197,12 +204,15 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
         }
 
         $values[] = $id;
-        db()->prepare('UPDATE exams SET ' . implode(', ', $fields) . ', updated_at = NOW() WHERE id = ? AND deleted_at IS NULL')->execute($values);
+        $fields[] = 'updated_at = NOW()';
+        db()->prepare('UPDATE exams SET ' . implode(', ', $fields) . ' WHERE id = ? AND deleted_at IS NULL')->execute($values);
 
-        db()->prepare('DELETE FROM exam_classes WHERE exam_id = ?')->execute([$id]);
-        $ec = db()->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)');
-        foreach ($classIds as $cid) {
-            $ec->execute([$id, $cid]);
+        if ($classIdsGiven) {
+            db()->prepare('DELETE FROM exam_classes WHERE exam_id = ?')->execute([$id]);
+            $ec = db()->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)');
+            foreach ($classIds as $cid) {
+                $ec->execute([$id, $cid]);
+            }
         }
 
         db()->commit();

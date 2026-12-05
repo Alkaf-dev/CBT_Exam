@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { ExamCard } from '../../components/ExamCards'
 import { ButtonUni } from '../../components/atom/Button'
-import { FilterCheckbox } from '../../components/atom/Checkbox'
 import { SearchBar } from '../../components/atom/SearchBar'
-import { SegmentedControl, SegmentedOption } from '../../components/atom/SegmentControl'
 import { CardUni } from '../../components/atom/Card'
 import { useTransitionNavigate } from '../../context/TransitionContext'
 import { apiRequest } from '../../api/client'
@@ -254,7 +252,7 @@ function ExamRegistrationPopup({ mode, isSuperAdmin, subjects, classes, teachers
           </div>
 
           <p className="rounded-lg bg-page px-3 py-2 text-xs text-th-grey">
-            Ujian disimpan sebagai <b>Draft</b>. Jadwal (tanggal &amp; sesi jam) dan aktivasi ujian diatur oleh Super Admin di halaman pengaturan ujian.
+            Ujian disimpan sebagai <b>Draft</b>. Jadwal (tanggal &amp; sesi jam) dan aktivasi ujian diatur oleh Super Admin lewat tombol <b>Aktivasi</b> di halaman Daftar Ujian.
           </p>
 
           {mode === 'import' && (
@@ -334,10 +332,117 @@ function ExamRegistrationPopup({ mode, isSuperAdmin, subjects, classes, teachers
   )
 }
 
+const STATUS_OPTIONS = [
+  { value: 'draft', label: 'Draft', desc: 'Belum tampil ke santri' },
+  { value: 'aktif', label: 'Aktif', desc: 'Bisa dikerjakan sesuai jadwal' },
+  { value: 'selesai', label: 'Selesai', desc: 'Ditutup, siap dikoreksi' },
+]
+
+const filterSelectClass = 'h-10 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey'
+
+// Aktivasi ujian (status, tanggal, sesi jam) — khusus Super Admin
+function ExamActivationDialog({ exam, onClose, onSaved }) {
+  const [status, setStatus] = useState(exam.status || 'draft')
+  const [tanggal, setTanggal] = useState(String(exam.tanggal || '').slice(0, 10) || new Date().toISOString().slice(0, 10))
+  const [jamMulai, setJamMulai] = useState(String(exam.jam_mulai || '07:30').slice(0, 5))
+  const [jamSelesai, setJamSelesai] = useState(String(exam.jam_selesai || '09:30').slice(0, 5))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleSave = async (event) => {
+    event.preventDefault()
+    if (!tanggal || !jamMulai || !jamSelesai) {
+      setError('Tanggal dan sesi jam wajib diisi.')
+      return
+    }
+    if (jamSelesai <= jamMulai) {
+      setError('Jam selesai harus setelah jam mulai.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await apiRequest('/exams/manage.php', {
+        method: 'PUT',
+        body: { id: exam.id, status, tanggal, jam_mulai: jamMulai, jam_selesai: jamSelesai },
+      })
+      onSaved(`Aktivasi "${exam.mapel || exam.judul}" disimpan: ${STATUS_OPTIONS.find((o) => o.value === status)?.label}, ${tanggal} ${jamMulai}–${jamSelesai}.`)
+    } catch (err) {
+      setError(err.message || 'Gagal menyimpan aktivasi.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-sm"
+      onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}
+    >
+      <CardUni role="dialog" aria-modal="true" aria-labelledby="activation-title" className="h-max w-full max-w-md p-0 shadow-xl">
+        <form onSubmit={handleSave}>
+          <header className="border-b border-line px-6 py-4">
+            <h2 id="activation-title" className="text-lg font-medium">Aktivasi Ujian</h2>
+            <p className="text-sm text-th-grey">{exam.mapel || exam.judul}{exam.kelas ? ` · Kelas ${exam.kelas}` : ''} · {exam.tipe}</p>
+          </header>
+
+          <div className="flex flex-col gap-4 p-6">
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-sm text-th-grey">Status</legend>
+              <div className="grid grid-cols-3 gap-2" role="radiogroup">
+                {STATUS_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={status === o.value}
+                    onClick={() => setStatus(o.value)}
+                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition-all ${status === o.value ? 'border-2 border-th-blue-dark bg-th-blue/20' : 'border-line hover:bg-page'}`}
+                  >
+                    <p className="text-sm font-semibold">{o.label}</p>
+                    <p className="text-[11px] leading-tight text-th-grey">{o.desc}</p>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <label className="flex flex-col gap-2 text-sm text-th-grey">
+              Tanggal
+              <input type="date" required value={tanggal} onChange={(e) => setTanggal(e.target.value)} className={inputClassName} />
+            </label>
+
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-sm text-th-grey">Sesi Jam</legend>
+              <div className="flex items-center gap-2">
+                <input type="time" required aria-label="Jam mulai" value={jamMulai} onChange={(e) => setJamMulai(e.target.value)} className={inputClassName} />
+                <span className="h-px w-3 shrink-0 bg-th-offgrey" />
+                <input type="time" required aria-label="Jam selesai" value={jamSelesai} onChange={(e) => setJamSelesai(e.target.value)} className={inputClassName} />
+              </div>
+            </fieldset>
+
+            {status === 'aktif' && (
+              <p className="rounded-lg bg-page px-3 py-2 text-xs text-th-grey">
+                Santri di kelas tujuan bisa mulai mengerjakan pada tanggal & sesi jam di atas.
+              </p>
+            )}
+            {error && <p role="alert" className="text-sm text-th-rose-darker">{error}</p>}
+          </div>
+
+          <footer className="flex gap-2 border-t border-line px-6 py-4">
+            <ButtonUni type="button" onClick={onClose} disabled={saving} className="flex-1 border border-line bg-transparent text-th-grey">Batal</ButtonUni>
+            <ButtonUni type="submit" disabled={saving} className="flex-[2] bg-th-blue text-th-blue-darker">{saving ? 'Menyimpan...' : 'Simpan Aktivasi'}</ButtonUni>
+          </footer>
+        </form>
+      </CardUni>
+    </div>
+  )
+}
+
 function DaftarUjian() {
   const [popupMode, setPopupMode] = useState(null)
-  const [showKoreksi, setShowKoreksi] = useState(false)
-  const [showSelesai, setShowSelesai] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('Semua')
+  const [activationTarget, setActivationTarget] = useState(null)
+  const [notice, setNotice] = useState('')
   const [showAllExams, setShowAllExams] = useState(false)
   const [exams, setExams] = useState([])
   const [subjects, setSubjects] = useState([])
@@ -350,6 +455,8 @@ function DaftarUjian() {
   const userData = useCBTStore((state) => state.userData)
   // Super Admin & Admin = pengelola
   const isSuperAdmin = isManagerRole(userData?.role)
+  // Aktivasi & jadwal ujian hanya oleh Super Admin
+  const canActivate = userData?.role === 'super_admin'
 
   const loadData = async () => {
     const [resExams, resMaster] = await Promise.all([
@@ -389,11 +496,7 @@ function DaftarUjian() {
       kelasFilter === 'Semua' ||
       (e.kelas || '').split(',').map((k) => k.trim()).includes(kelasFilter)
 
-    const adaFilterStatus = showKoreksi || showSelesai
-    const cocokStatus = !adaFilterStatus || (
-      (showKoreksi && e.status === 'selesai') ||
-      (showSelesai && e.status === 'selesai')
-    )
+    const cocokStatus = statusFilter === 'Semua' || e.status === statusFilter
 
     return cocokNama && cocokTipe && cocokKelas && cocokStatus
   })
@@ -458,17 +561,18 @@ function DaftarUjian() {
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl value={tipeFilter} onChange={setTipeFilter} className="w-auto">
-            <SegmentedOption value="Semua">Semua</SegmentedOption>
-            <SegmentedOption value="SAS">SAS</SegmentedOption>
-            <SegmentedOption value="STS">STS</SegmentedOption>
-          </SegmentedControl>
+          <select aria-label="Filter tipe ujian" value={tipeFilter} onChange={(e) => setTipeFilter(e.target.value)} className={filterSelectClass}>
+            <option value="Semua">Semua Tipe</option>
+            <option value="STS">STS</option>
+            <option value="SAS">SAS</option>
+            <option value="UH">UH</option>
+          </select>
 
           <select
             aria-label="Filter kelas"
             value={kelasFilter}
             onChange={(e) => setKelasFilter(e.target.value)}
-            className="h-10 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey"
+            className={filterSelectClass}
           >
             <option value="Semua">Semua Kelas</option>
             {classes.map((c) => (
@@ -476,12 +580,16 @@ function DaftarUjian() {
             ))}
           </select>
 
-          <div className="flex gap-4 pl-1">
-            <FilterCheckbox label="Koreksi" checked={showKoreksi} onChange={setShowKoreksi} />
-            <FilterCheckbox label="Selesai" checked={showSelesai} onChange={setShowSelesai} />
-          </div>
+          <select aria-label="Filter status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={filterSelectClass}>
+            <option value="Semua">Semua Status</option>
+            <option value="draft">Draft</option>
+            <option value="aktif">Berlangsung</option>
+            <option value="selesai">Selesai / Koreksi</option>
+          </select>
         </div>
       </div>
+
+      {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
 
       <section className="flex flex-col gap-4">
         <h2 className="text-2xl font-medium">Ujian Berlangsung</h2>
@@ -495,6 +603,16 @@ function DaftarUjian() {
                   examLabelOverride={exam.examLabel}
                   actionLabel="Lihat Progress"
                   onAction={openExamEditor}
+                  extraAction={canActivate ? (
+                    <button
+                      type="button"
+                      onClick={() => setActivationTarget(exam)}
+                      className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page"
+                    >
+                      <i className="fi fi-rr-calendar-clock" aria-hidden="true" />
+                      Aktivasi
+                    </button>
+                  ) : null}
                 />
               </li>
             ))
@@ -517,6 +635,16 @@ function DaftarUjian() {
                   actionLabel={exam.actionLabel}
                   actionClassName={exam.status === 'draft' ? 'cursor-pointer bg-primary text-th-grey' : ''}
                   onAction={openExamEditor}
+                  extraAction={canActivate ? (
+                    <button
+                      type="button"
+                      onClick={() => setActivationTarget(exam)}
+                      className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-primary px-3 text-sm text-th-grey hover:bg-page"
+                    >
+                      <i className="fi fi-rr-calendar-clock" aria-hidden="true" />
+                      Aktivasi
+                    </button>
+                  ) : null}
                 />
               </li>
             ))
@@ -534,6 +662,19 @@ function DaftarUjian() {
         >
           Lihat Semua
         </ButtonUni>
+      )}
+
+      {activationTarget && (
+        <ExamActivationDialog
+          exam={activationTarget}
+          onClose={() => setActivationTarget(null)}
+          onSaved={async (message) => {
+            setActivationTarget(null)
+            setNotice(message)
+            setTimeout(() => setNotice(''), 5000)
+            await loadData()
+          }}
+        />
       )}
 
       <ExamRegistrationPopup

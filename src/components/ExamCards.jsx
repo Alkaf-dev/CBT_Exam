@@ -16,6 +16,7 @@ export function ExamCard({
   actionLabel,
   actionClassName = '',
   examLabelOverride,
+  extraAction = null, // elemen tambahan di samping tombol utama (mode list), mis. tombol Aktivasi
 }) {
   const isList = cardStyle === 'list'
   // remedial = derived (dari hasil ujian), di-override jadi "status tampilan"
@@ -161,9 +162,12 @@ export function ExamCard({
 
       {/* Tombol Action Mode List */}
       {isList && (
-        <ButtonUni className={`shrink-0 ${config.btnClass} ${actionClassName}`} onClick={handleClick}>
-          {actionLabel ?? config.btnText}
-        </ButtonUni>
+        <span className="flex shrink-0 items-center gap-2">
+          {extraAction}
+          <ButtonUni className={`shrink-0 ${config.btnClass} ${actionClassName}`} onClick={handleClick}>
+            {actionLabel ?? config.btnText}
+          </ButtonUni>
+        </span>
       )}
     </CardUni>
   )

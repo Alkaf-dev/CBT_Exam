@@ -335,6 +335,9 @@ try {
     check('Admin tidak bisa mengubah jadwal ujian', $st === 403, "status $st");
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'status' => 'aktif', 'tanggal' => date('Y-m-d'), 'jam_mulai' => '07:00', 'jam_selesai' => '08:00'], $a);
     $row = $pdo->query("SELECT status, jam_mulai FROM exams WHERE id = $guruExam")->fetch() ?: [];
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'status' => 'selesai', 'tanggal' => date('Y-m-d'), 'jam_mulai' => '07:00', 'jam_selesai' => '09:00'], $a);
+    $row2 = $pdo->query("SELECT e.status, e.subject_id, (SELECT COUNT(*) FROM exam_classes ec WHERE ec.exam_id = e.id) AS kelas FROM exams e WHERE e.id = $guruExam")->fetch() ?: [];
+    check('Aktivasi (hanya jadwal & status) tidak mengubah mapel/kelas', $st === 200 && $row2['status'] === 'selesai' && (int) $row2['subject_id'] === $subjectId && (int) $row2['kelas'] === 1, "status $st");
     check('Super Admin bisa menjadwalkan & mengaktifkan ujian', $st === 200 && $row['status'] === 'aktif' && str_starts_with((string) $row['jam_mulai'], '07:00'), "status $st");
 
     echo PHP_EOL . "Wajib ganti password" . PHP_EOL;
