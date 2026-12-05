@@ -87,6 +87,12 @@ export default function StartExamPopup({ onStartExam }) {
       : '07:30 - 09:00'
 
   const handleStart = () => {
+    // Browser hanya mengizinkan layar penuh tepat setelah klik pengguna,
+    // jadi layar penuh diminta di sini (bukan setelah halaman ujian selesai dimuat).
+    const el = document.documentElement
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {})
+    }
     if (onStartExam) onStartExam(activeExam)
     closeStartExamPopup()
   }

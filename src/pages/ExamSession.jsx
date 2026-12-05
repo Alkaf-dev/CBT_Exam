@@ -55,6 +55,7 @@ export default function ExamSession() {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [answers, setAnswers] = useState({})
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [showUnansweredReminder, setShowUnansweredReminder] = useState(false)
   const [phase, setPhase] = useState('prepare')
   const [timeLeft, setTimeLeft] = useState(3600)
   const [isFullscreenConfirmed, setIsFullscreenConfirmed] = useState(false)
@@ -379,6 +380,9 @@ export default function ExamSession() {
         setTimeLeft(resSess.data?.remaining_seconds ?? ((foundExam?.durasi ?? 60) * 60))
         setAnswers(mergedAnswers)
       } catch (err) {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {})
+        }
         alert(err.message || 'Gagal memulai sesi ujian.')
         navigate('/')
       } finally {
@@ -424,10 +428,13 @@ export default function ExamSession() {
   // Helper untuk mengecek apakah soal sudah dijawab
   const isAnswered = (qId) => {
     const ans = answers[qId]
-    if (ans === undefined || ans === null || ans === '') return false
+    if (ans === undefined || ans === null) return false
+    if (typeof ans === 'string' && ans.trim() === '') return false
     if (Array.isArray(ans) && ans.length === 0) return false
     return true
   }
+  // Nomor soal (1-based) yang belum dijawab
+  const unansweredNumbers = questions.reduce((list, q, idx) => (isAnswered(q.id) ? list : [...list, idx + 1]), [])
 
   // Handler Menyimpan Jawaban
   // Handler Menyimpan Jawaban + Autosave Real-time ke MySQL
@@ -455,6 +462,11 @@ export default function ExamSession() {
       return
     }
     if (!sessionId || isSubmittingRef.current) return
+    // Semua soal wajib dijawab sebelum submit (kecuali waktu sudah habis)
+    if (unansweredNumbers.length > 0 && timeLeft > 0) {
+      setShowUnansweredReminder(true)
+      return
+    }
     if (!navigator.onLine) {
       alert('Koneksi internet sedang terputus. Tunggu hingga koneksi kembali stabil sebelum menekan Submit Ujian.')
       return
@@ -562,11 +574,24 @@ export default function ExamSession() {
             {/* Tombol Selesai Ujian */}
             <ButtonUni
               onClick={handleFinishExam}
-              className="border-[1.2px] border-th-blue-dark text-base font-semibold"
+              aria-describedby={!isAdminPreview && unansweredNumbers.length > 0 ? 'pengingat-soal-kosong' : undefined}
+              className={`border-[1.2px] text-base font-semibold ${
+                !isAdminPreview && unansweredNumbers.length > 0 && timeLeft > 0
+                  ? 'border-line bg-primary text-th-grey'
+                  : 'border-th-blue-dark'
+              }`}
             >
               {isAdminPreview ? 'Kembali ke Admin' : 'Submit Ujian'}
             </ButtonUni>
           </header>
+
+          {/* Pengingat soal yang belum dijawab */}
+          {!isAdminPreview && unansweredNumbers.length > 0 && (
+            <p id="pengingat-soal-kosong" role="status" className="mt-1 rounded-lg bg-th-rose/20 px-3 py-1 text-xs font-medium text-th-rose-darker">
+              <i className="fi fi-rr-info mr-1.5" aria-hidden="true" />
+              {unansweredNumbers.length} soal belum dijawab. Jawab semua soal untuk bisa submit.
+            </p>
+          )}
 
           {(isOffline || isSyncing) && (
             <div
@@ -720,6 +745,45 @@ export default function ExamSession() {
             </p>
           </footer>
         </>
+      )}
+
+      {/* PENGINGAT: masih ada soal kosong saat menekan Submit */}
+      {showUnansweredReminder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="judul-soal-kosong" className="w-full max-w-md rounded-2xl bg-primary p-6 animate-fade-in">
+            <h2 id="judul-soal-kosong" className="text-lg font-bold text-ink">Masih ada soal yang belum dijawab</h2>
+            <p className="mt-1 text-sm text-th-grey">
+              Ujian belum bisa dikirim. Jawab dulu {unansweredNumbers.length} soal berikut (klik nomor untuk menuju soal):
+            </p>
+            <div className="mt-4 grid max-h-48 grid-cols-6 gap-1.5 overflow-y-auto p-1">
+              {unansweredNumbers.map((no) => (
+                <button
+                  key={no}
+                  type="button"
+                  onClick={() => {
+                    setCurrentIndex(no - 1)
+                    scrollToQuestion(no - 1)
+                    setShowUnansweredReminder(false)
+                  }}
+                  className="aspect-square w-full cursor-pointer rounded-lg border-[1.2px] border-th-rose-dark bg-th-rose/20 text-base font-semibold text-th-rose-darker"
+                >
+                  {no}
+                </button>
+              ))}
+            </div>
+            <ButtonUni
+              type="button"
+              onClick={() => {
+                setCurrentIndex(unansweredNumbers[0] - 1)
+                scrollToQuestion(unansweredNumbers[0] - 1)
+                setShowUnansweredReminder(false)
+              }}
+              className="mt-5 w-full rounded-lg py-3 font-bold"
+            >
+              Kerjakan Soal Nomor {unansweredNumbers[0]}
+            </ButtonUni>
+          </div>
+        </div>
       )}
 
       {/* 5. POPUP MODAL NAVIGASI SOAL ("Lihat Semua Soal") */}
