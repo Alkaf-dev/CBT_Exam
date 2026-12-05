@@ -155,30 +155,34 @@ export function startGlobalSecurityShield() {
   }
 }
 
+/**
+ * Deteksi jendela ujian yang tidak wajar. Sengaja TIDAK memakai selisih ukuran piksel
+ * (innerWidth/innerHeight vs layar) karena nilainya ikut berubah saat zoom browser
+ * bukan 100% atau skala tampilan Windows, sehingga santri jujur bisa dianggap curang.
+ *  - Status layar penuh dibaca dari Fullscreen API (document.fullscreenElement).
+ *  - Split screen / DevTools yang menempel dideteksi dari RASIO lebar:tinggi viewport
+ *    dibanding layar: zoom mengubah lebar & tinggi sama besar (rasio tetap), sedangkan
+ *    panel samping/bawah atau layar terbagi mengubah rasionya.
+ */
 export function detectWindowAnomalies({ requireFullscreen: _0x2a9 = !1 } = {}) {
   if (!_0x1a1) return []
   const _0x2aa = []
 
-  const _0x2ab = window.innerWidth / (window.screen.availWidth || window.innerWidth)
-  if (_0x2ab < 0.85) {
-    _0x2aa.push(
-      '\x53\x50\x4c\x49\x54\x5f\x53\x43\x52\x45\x45\x4e\x3a\x20\x4c\x65\x62\x61\x72\x20\x6c\x61\x79\x61\x72\x20\x6b\x75\x72\x61\x6e\x67\x20\x64\x61\x72\x69\x20\x38\x35\x25\x20\x28\x73\x70\x6c\x69\x74\x20\x73\x63\x72\x65\x65\x6e\x20\x61\x74\x61\x75\x20\x44\x65\x76\x54\x6f\x6f\x6c\x73\x29'
-    )
+  if (_0x2a9 && !document.fullscreenElement) {
+    _0x2aa.push('NOT_FULLSCREEN: Layar tidak dalam mode layar penuh')
+    return _0x2aa
   }
 
-  if (window.outerWidth - window.innerWidth > 180 || window.outerHeight - window.innerHeight > 180) {
+  const _0x2ab = window.innerWidth / Math.max(1, window.innerHeight)
+  const _0x2ac = (window.screen.width || window.innerWidth) / Math.max(1, window.screen.height || window.innerHeight)
+  // Layar diputar (tablet) tetap wajar: bandingkan dengan orientasi yang paling dekat
+  const _0x2ad = Math.min(Math.abs(_0x2ab / _0x2ac - 1), Math.abs(_0x2ab * _0x2ac - 1))
+  if (_0x2ad > 0.15) {
     _0x2aa.push(
-      '\x44\x45\x56\x54\x4f\x4f\x4c\x53\x5f\x4f\x50\x45\x4e\x3a\x20\x44\x65\x76\x65\x6c\x6f\x70\x65\x72\x20\x54\x6f\x6f\x6c\x73\x20\x74\x65\x72\x64\x65\x74\x65\x6b\x73\x69\x20\x74\x65\x72\x62\x75\x6b\x61'
+      _0x2ab < _0x2ac
+        ? 'SPLIT_SCREEN: Lebar layar ujian tidak penuh (split screen atau DevTools di samping)'
+        : 'DEVTOOLS_OPEN: Tinggi layar ujian tidak penuh (DevTools atau panel lain di bawah)'
     )
-  }
-
-  if (_0x2a9) {
-    const _0x2ac = window.innerHeight >= window.screen.height - 30
-    if (!_0x2ac) {
-      _0x2aa.push(
-        '\x4e\x4f\x54\x5f\x46\x55\x4c\x4c\x53\x43\x52\x45\x45\x4e\x3a\x20\x4c\x61\x79\x61\x72\x20\x74\x69\x64\x61\x6b\x20\x64\x61\x6c\x61\x6d\x20\x6d\x6f\x64\x65\x20\x6c\x61\x79\x61\x72\x20\x70\x65\x6e\x75\x68'
-      )
-    }
   }
 
   return _0x2aa

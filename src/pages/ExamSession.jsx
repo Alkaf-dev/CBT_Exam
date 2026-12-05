@@ -191,16 +191,21 @@ export default function ExamSession() {
       return
     }
 
-    setTimeout(() => {
+    // Jendela butuh waktu untuk membesar setelah masuk layar penuh: verifikasi beberapa kali (maks ~2,5 detik)
+    let percobaan = 0
+    const verifikasi = () => {
       const anomalies = detectWindowAnomalies({ requireFullscreen: true })
-      if (anomalies.length > 0) {
-        setFsBlockReason(
-          'Mode layar penuh gagal diverifikasi (pastikan ekstensi Fullscreen Blocker mati dan jendela tidak di-split screen).'
-        )
-      } else {
+      if (anomalies.length === 0) {
         setIsFullscreenConfirmed(true)
+      } else if (++percobaan < 8) {
+        setTimeout(verifikasi, 300)
+      } else {
+        setFsBlockReason(
+          'Mode layar penuh gagal diverifikasi (pastikan ekstensi Fullscreen Blocker mati, DevTools tertutup, dan jendela tidak di-split screen).'
+        )
       }
-    }, 350)
+    }
+    setTimeout(verifikasi, 300)
   }
 
   // Coba masuk fullscreen otomatis begitu layar persiapan selesai
@@ -239,6 +244,7 @@ export default function ExamSession() {
       }
     }
 
+    let anomaliBeruntun = 0
     const guardInterval = setInterval(() => {
       if (!isGuardActive()) return
       const tampers = detectTampering()
@@ -248,7 +254,9 @@ export default function ExamSession() {
         return
       }
       const anomalies = detectWindowAnomalies({ requireFullscreen: true })
-      if (anomalies.length > 0) {
+      // Harus terdeteksi 2x berturut-turut (±4 detik) agar gangguan sesaat tidak langsung menangguhkan akun
+      anomaliBeruntun = anomalies.length > 0 ? anomaliBeruntun + 1 : 0
+      if (anomaliBeruntun >= 2) {
         const msg = anomalies.at(0) || 'ANOMALY'
         triggerViolationSuspend(msg.split(':').at(0), msg)
       }
