@@ -347,6 +347,8 @@ const tingkatKelas = (name) => {
 }
 const compareKelas = (a, b) => tingkatKelas(a.name) - tingkatKelas(b.name) || String(a.name).localeCompare(String(b.name))
 
+const filterSelectClass = 'h-10 rounded-lg border border-line bg-primary px-3 text-sm text-th-grey outline-none focus:border-th-grey'
+
 // Baris filter berbentuk chip; semua chip berukuran sama agar rapi & simetris
 function FilterChips({ label, value, onChange, options }) {
   return (
@@ -590,38 +592,35 @@ function DaftarUjian() {
       </header>
 
       <div className="flex flex-col gap-4">
-        <SearchBar
-          placeholder="Cari Mapel..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="h-10 w-full md:max-w-none"
-        />
-
-        <div className="flex flex-col gap-3">
-          <FilterChips
-            label="Tipe"
-            value={tipeFilter}
-            onChange={setTipeFilter}
-            options={[{ value: 'Semua', label: 'Semua' }, ...['STS', 'SAS', 'UH'].map((t) => ({ value: t, label: t }))]}
+        <div className="flex flex-col gap-2 md:flex-row md:items-center">
+          <SearchBar
+            placeholder="Cari Mapel..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-10 w-full md:max-w-none md:flex-1"
           />
-          <FilterChips
-            label="Kelas"
-            value={kelasFilter}
-            onChange={setKelasFilter}
-            options={[{ value: 'Semua', label: 'Semua' }, ...[...classes].sort(compareKelas).map((c) => ({ value: c.name, label: c.name }))]}
-          />
-          <FilterChips
-            label="Status"
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={[
-              { value: 'Semua', label: 'Semua' },
-              { value: 'draft', label: 'Draft' },
-              { value: 'aktif', label: 'Berlangsung' },
-              { value: 'selesai', label: 'Selesai' },
-            ]}
-          />
+          <div className="flex gap-2">
+            <select aria-label="Filter tipe ujian" value={tipeFilter} onChange={(e) => setTipeFilter(e.target.value)} className={`${filterSelectClass} flex-1 md:w-40 md:flex-none`}>
+              <option value="Semua">Semua Tipe</option>
+              <option value="STS">STS</option>
+              <option value="SAS">SAS</option>
+              <option value="UH">UH</option>
+            </select>
+            <select aria-label="Filter status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${filterSelectClass} flex-1 md:w-40 md:flex-none`}>
+              <option value="Semua">Semua Status</option>
+              <option value="draft">Draft</option>
+              <option value="aktif">Berlangsung</option>
+              <option value="selesai">Selesai / Koreksi</option>
+            </select>
+          </div>
         </div>
+
+        <FilterChips
+          label="Kelas"
+          value={kelasFilter}
+          onChange={setKelasFilter}
+          options={[{ value: 'Semua', label: 'Semua' }, ...[...classes].sort(compareKelas).map((c) => ({ value: c.name, label: c.name }))]}
+        />
       </div>
 
       {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
