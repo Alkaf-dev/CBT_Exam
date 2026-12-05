@@ -214,7 +214,7 @@ function UserForm({ value, onChange, master, isSuperAdmin, isManager, isSelf, sa
           </div>
           {!isEdit && !value.password && (
             <p className="text-[11px] text-th-grey sm:col-span-2">
-              Password otomatis: santri = NIS, lainnya = <code>GuruCBT2026!</code>. User wajib menggantinya saat login pertama.
+              Password otomatis: santri = <code>123</code>, lainnya = <code>GuruCBT2026!</code>. User wajib menggantinya saat login pertama.
             </p>
           )}
           {isEdit && (

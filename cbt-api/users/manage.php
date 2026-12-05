@@ -185,7 +185,7 @@ if ($method === 'POST') {
 
     $password = (string) input('password', '');
     if ($password === '') {
-        $password = $isSantri ? ($nis !== '' ? $nis : $username) : 'GuruCBT2026!';
+        $password = $isSantri ? DEFAULT_SANTRI_PASSWORD : 'GuruCBT2026!';
     }
 
     $namaPanggilan = trim((string) input('nama_panggilan', '')) ?: null;

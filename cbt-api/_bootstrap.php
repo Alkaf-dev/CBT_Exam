@@ -187,6 +187,8 @@ function currentUser(): ?array
 }
 
 const ROLES = ['super_admin', 'admin', 'guru', 'santri'];
+/** Password awal santri baru (tambah manual / import). Wajib diganti saat login pertama. */
+const DEFAULT_SANTRI_PASSWORD = '123';
 const ROLE_LABELS = ['super_admin' => 'Super Admin', 'admin' => 'Admin', 'guru' => 'Guru', 'santri' => 'Santri'];
 
 /** Semua role milik user, urut dari hak akses tertinggi. */

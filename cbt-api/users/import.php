@@ -97,7 +97,7 @@ foreach (array_values($rows) as $i => $row) {
         'nis' => $nis,
         'nisn' => $get('nisn') ?: null,
         'class_id' => $classId,
-        'password' => $get('password') !== '' ? $get('password') : $nis,
+        'password' => $get('password') !== '' ? $get('password') : DEFAULT_SANTRI_PASSWORD,
     ];
     $results[] = ['baris' => $line, 'nama' => $nama, 'status' => 'ok', 'pesan' => 'Siap diimpor' . ($classId === null ? ' (tanpa kelas)' : '')];
 }
