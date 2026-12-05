@@ -20,13 +20,15 @@ export function ExamCard({
 }) {
   const isList = cardStyle === 'list'
   // remedial = derived (dari hasil ujian), di-override jadi "status tampilan"
-  const status = examData.isRemedial
+  const baseStatus = examData.isRemedial
     ? 'remedial'
     : examData.status === 'active'
       ? 'aktif'
       : examData.status === 'finished'
         ? 'selesai'
         : examData.status || 'draft'
+  // Aktif tetapi jam mulainya belum tiba (menurut jam server saat data dimuat)
+  const status = baseStatus === 'aktif' && Number(examData.detik_menuju_mulai) > 0 ? 'terjadwal' : baseStatus
 
   // Konfigurasi style & teks berdasarkan status ujian
   const STATUS_CONFIG = {
@@ -54,6 +56,17 @@ export function ExamCard({
       iconColor: 'text-th-rose-dark',
       dotBg: 'bg-th-blue border-th-blue-dark',
       btnClass: `border-none ${isList ? 'text-sm/[90%] font-bold self-stretch w-41 bg-th-blue text-th-blue-darker' : 'text-xs font-semibold bg-th-rose text-th-rose-darker'}`,
+      showBtnInCard: true,
+    },
+    terjadwal: {
+      label: 'Terjadwal',
+      btnText: 'Lihat Jadwal',
+      statusClass: 'bg-transparent text-th-grey border-line',
+      cardBorder: 'border-line',
+      icon: 'fi-rr-clock',
+      iconColor: 'text-th-offgrey',
+      dotBg: 'bg-th-blue border-th-blue-dark',
+      btnClass: `border-none ${isList ? 'text-sm/[90%] font-bold self-stretch w-41 bg-th-blue text-th-blue-darker' : 'text-xs font-semibold bg-page text-th-grey border-[1.2px] border-line'}`,
       showBtnInCard: true,
     },
     remedial: {

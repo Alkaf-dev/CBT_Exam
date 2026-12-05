@@ -159,6 +159,9 @@ try {
     check('Mulai ujian kelas lain ditolak', $st === 403, "status $st");
     [$st] = http('POST', "$base/sessions/start.php", ['exam_id' => $examLater], $s);
     check('Mulai ujian sebelum jadwal ditolak', $st === 403, "status $st");
+    [$st, $res] = http('GET', "$base/exams/manage.php", null, $s);
+    $later = array_values(array_filter($res['data'] ?? [], fn ($e) => (int) $e['id'] === $examLater))[0] ?? [];
+    check('Daftar ujian santri memberi hitung mundur dari jam server', $st === 200 && ($later['detik_menuju_mulai'] ?? 0) > 0 && ($later['detik_menuju_selesai'] ?? 0) > $later['detik_menuju_mulai'], "status $st");
     [$st, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examOpen], $s);
     $sessionId = (int) ($res['data']['session_id'] ?? 0);
     check('Mulai ujian terbuka berhasil', $st === 200 && $sessionId > 0, "status $st");

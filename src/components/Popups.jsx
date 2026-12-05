@@ -1,6 +1,54 @@
+import { useEffect, useState } from 'react'
 import { useCBTStore } from '../data/store/useCBTStore'
 import { CardUni } from './atom/Card'
 import { ButtonUni } from './atom/Button'
+import { apiRequest } from '../api/client'
+
+const formatSisa = (detik) => {
+  const d = Math.max(0, Math.ceil(detik))
+  const j = Math.floor(d / 3600)
+  const m = Math.floor((d % 3600) / 60)
+  const s = d % 60
+  const mmss = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return j > 0 ? `${j}:${mmss}` : mmss
+}
+
+/**
+ * Tombol mulai yang mengikuti jadwal ujian menurut JAM SERVER (bukan jam perangkat):
+ * terkunci dengan hitung mundur sebelum jadwal, dan tertutup setelah waktu ujian berakhir.
+ */
+function StartExamButton({ examId, onStart }) {
+  const [jadwal, setJadwal] = useState(null) // { mulai, selesai } dalam waktu lokal (ms), atau { bebas: true }
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    let aktif = true
+    apiRequest('/exams/manage.php')
+      .then((res) => {
+        if (!aktif) return
+        const e = (res.data || []).find((x) => Number(x.id) === Number(examId))
+        const t = Date.now()
+        setJadwal(e && e.detik_menuju_mulai !== null && e.detik_menuju_mulai !== undefined
+          ? { mulai: t + e.detik_menuju_mulai * 1000, selesai: t + e.detik_menuju_selesai * 1000 }
+          : { bebas: true })
+      })
+      .catch(() => aktif && setJadwal({ bebas: true })) // server tetap menolak bila belum waktunya
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => { aktif = false; clearInterval(timer) }
+  }, [examId])
+
+  const base = 'col-span-2 bg-th-rose py-2 h-11 text-xs font-bold text-th-rose-darker transition-opacity hover:opacity-90'
+  if (!jadwal) {
+    return <ButtonUni disabled className={base}>Memeriksa jadwal...</ButtonUni>
+  }
+  if (!jadwal.bebas && now < jadwal.mulai) {
+    return <ButtonUni disabled className={base}>Dimulai dalam {formatSisa((jadwal.mulai - now) / 1000)}</ButtonUni>
+  }
+  if (!jadwal.bebas && now > jadwal.selesai) {
+    return <ButtonUni disabled className={base}>Waktu ujian sudah berakhir</ButtonUni>
+  }
+  return <ButtonUni onClick={onStart} className={base}>Mulai Ujian</ButtonUni>
+}
 
 export default function StartExamPopup({ onStartExam }) {
   const activeExam = useCBTStore((state) => state.activeExam)
@@ -91,12 +139,7 @@ export default function StartExamPopup({ onStartExam }) {
           >
             Batal
           </ButtonUni>
-          <ButtonUni
-            onClick={handleStart}
-            className="col-span-2 bg-th-rose py-2 h-11 text-xs font-bold text-th-rose-darker transition-opacity hover:opacity-90"
-          >
-            Mulai Ujian
-          </ButtonUni>
+          <StartExamButton key={activeExam.id} examId={activeExam.id} onStart={handleStart} />
         </div>
       </CardUni>
     </div>

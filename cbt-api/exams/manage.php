@@ -35,6 +35,7 @@ if ($method === 'GET') {
     $rows = $stmt->fetchAll();
 
     $isStudent = $user['role'] === 'santri';
+    $now = time();
     $out = [];
     foreach ($rows as $e) {
         // Santri hanya melihat ujian yang sudah dibuka/selesai dan ditujukan untuk kelasnya
@@ -66,6 +67,9 @@ if ($method === 'GET') {
             'session_status' => $e['session_status'],
             'nilai' => $e['nilai'] !== null ? (float) $e['nilai'] : null,
             'created_at' => $e['created_at'],
+            // Dihitung dengan jam server, agar tampilan tidak bergantung pada jam perangkat santri
+            'detik_menuju_mulai' => ($w = examWindow($e)) !== null ? $w[0] - $now : null,
+            'detik_menuju_selesai' => $w !== null ? $w[1] - $now : null,
         ];
     }
 
