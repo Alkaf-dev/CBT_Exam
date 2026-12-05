@@ -131,7 +131,10 @@ function UserForm({ value, onChange, master, isSuperAdmin, isManager, isSelf, sa
   const isEdit = Boolean(value.id)
   const set = (patch) => onChange({ ...value, ...patch })
   const assignable = isSuperAdmin ? ROLES : ['guru', 'santri']
+  // Role pengelola milik sendiri (Super Admin/Admin) dikunci agar tidak terkunci dari aplikasi
+  const lockedRoles = isEdit && isSelf ? (value.originalRoles || '').split(',').filter((r) => isManagerRole(r)) : []
   const toggleRole = (r) => {
+    if (lockedRoles.includes(r)) return
     const roles = value.roles.includes(r) ? value.roles.filter((x) => x !== r) : sortRoles([...value.roles, r])
     if (roles.length === 0) return // minimal satu role
     set({ roles, primary_role: roles.includes(value.primary_role) ? value.primary_role : roles[0] })
@@ -149,7 +152,7 @@ function UserForm({ value, onChange, master, isSuperAdmin, isManager, isSelf, sa
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {ROLES.map((r) => {
               const checked = value.roles.includes(r)
-              const allowed = assignable.includes(r) && !(isEdit && isSelf)
+              const allowed = assignable.includes(r) && !lockedRoles.includes(r)
               return (
                 <button
                   key={r}
@@ -172,13 +175,17 @@ function UserForm({ value, onChange, master, isSuperAdmin, isManager, isSelf, sa
           {value.roles.length > 1 && (
             <label className="flex flex-wrap items-center gap-2 text-xs text-th-grey">
               Role utama (dipakai saat login):
-              <select aria-label="Role utama" value={value.primary_role} disabled={isEdit && isSelf} onChange={(e) => set({ primary_role: e.target.value })} className="h-8 rounded-lg border border-line bg-primary px-2 text-xs text-ink outline-none">
+              <select aria-label="Role utama" value={value.primary_role} onChange={(e) => set({ primary_role: e.target.value })} className="h-8 rounded-lg border border-line bg-primary px-2 text-xs text-ink outline-none">
                 {sortRoles(value.roles).map((r) => <option key={r} value={r}>{ROLE_META[r].label}</option>)}
               </select>
               <span>User bisa berganti role kapan saja dari menu profil.</span>
             </label>
           )}
-          {isEdit && isSelf && <p className="text-[11px] text-th-grey">Role akun sendiri tidak dapat diubah.</p>}
+          {lockedRoles.length > 0 && (
+            <p className="text-[11px] text-th-grey">
+              Anda bisa menambah role lain ke akun sendiri. Role {lockedRoles.map((r) => ROLE_META[r].label).join(' & ')} milik Anda tetap terkunci agar tidak tercabut.
+            </p>
+          )}
           {!isSuperAdmin && <p className="text-[11px] text-th-grey">Admin hanya dapat memberikan role Guru dan Santri.</p>}
         </fieldset>
 
@@ -295,6 +302,7 @@ function PermissionTable() {
 
 function DataUser() {
   const currentUser = useCBTStore((state) => state.userData)
+  const checkAuth = useCBTStore((state) => state.checkAuth)
   const isSuperAdmin = currentUser?.role === 'super_admin'
   const isManager = isManagerRole(currentUser?.role)
 
@@ -440,7 +448,8 @@ function DataUser() {
             ...roleFields,
           },
         })
-        flash(`Data ${f.nama_lengkap} diperbarui.${f.password ? ` Password baru: ${f.password}` : ''}`)
+        flash(`Data ${f.nama_lengkap} diperbarui.${f.password ? ` Password baru: ${f.password}` : ''}${f.id === currentUser?.id && rolesChanged ? ' Ganti role aktif lewat menu profil (klik nama di kiri atas).' : ''}`)
+        if (f.id === currentUser?.id) await checkAuth()
       } else {
         await apiRequest('/users/manage.php', {
           method: 'POST',

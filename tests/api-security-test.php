@@ -280,6 +280,24 @@ try {
     [, $res] = http('GET', "$base/auth/me.php", null, $m);
     check('Sesi lama jatuh ke role yang masih dimiliki', in_array($res['data']['user']['role'] ?? '', ['admin', 'guru'], true), 'role ' . ($res['data']['user']['role'] ?? '?'));
 
+    echo PHP_EOL . "Menambah role ke akun sendiri" . PHP_EOL;
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $adminUser, 'roles' => ['super_admin', 'guru'], 'primary_role' => 'super_admin'], $a);
+    $mr = $pdo->query("SELECT GROUP_CONCAT(role ORDER BY role) FROM user_roles WHERE user_id = $adminUser")->fetchColumn();
+    $hasTeacher = (int) $pdo->query("SELECT COUNT(*) FROM teachers WHERE user_id = $adminUser")->fetchColumn();
+    check('Super Admin bisa menambah role Guru ke dirinya', $st === 200 && $mr === 'super_admin,guru' && $hasTeacher === 1, "status $st, roles $mr");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $adminUser, 'roles' => ['guru']], $a);
+    check('Super Admin tidak bisa mencabut role Super Admin sendiri', $st === 400, "status $st");
+    [$st, $res] = http('POST', "$base/auth/switch_role.php", ['role' => 'guru'], $a);
+    check('Super Admin bisa beralih ke role Guru', $st === 200 && ($res['data']['user']['role'] ?? '') === 'guru', "status $st");
+    http('POST', "$base/auth/switch_role.php", ['role' => 'super_admin'], $a);
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $staffAdmin, 'roles' => ['admin', 'guru']], $ad);
+    $mr = $pdo->query("SELECT GROUP_CONCAT(role ORDER BY role) FROM user_roles WHERE user_id = $staffAdmin")->fetchColumn();
+    check('Admin bisa menambah role Guru ke dirinya', $st === 200 && $mr === 'admin,guru', "status $st, roles $mr");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $staffAdmin, 'roles' => ['guru']], $ad);
+    check('Admin tidak bisa mencabut role Admin sendiri', $st === 400, "status $st");
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $staffAdmin, 'roles' => ['admin', 'guru', 'super_admin']], $ad);
+    check('Admin tidak bisa menjadikan dirinya Super Admin', $st === 403, "status $st");
+
     echo PHP_EOL . "Guru hanya mengelola miliknya" . PHP_EOL;
     [, $res] = http('GET', "$base/exams/manage.php", null, $g);
     $ids = array_map(fn($e) => (int) $e['id'], $res['data'] ?? []);

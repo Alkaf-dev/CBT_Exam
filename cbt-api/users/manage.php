@@ -383,14 +383,24 @@ if ($method === 'PUT' || $method === 'PATCH') {
         }
         $sortedNew = array_values(array_filter(ROLES, fn($r) => in_array($r, $newRoles, true)));
         if ($sortedNew !== $oldRoles || $newPrimary !== $targetRole) {
-            if ($id === (int) $user['id']) {
-                fail('Tidak dapat mengubah role akun sendiri.', 400);
+            $isSelf = $id === (int) $user['id'];
+            // Akun sendiri boleh ditambah role lain, tapi role pengelolanya (Super Admin/Admin)
+            // tidak boleh dicabut sendiri agar tidak terkunci dari aplikasi
+            if ($isSelf) {
+                foreach (['super_admin', 'admin'] as $keep) {
+                    if (in_array($keep, $oldRoles, true) && !in_array($keep, $sortedNew, true)) {
+                        fail('Role ' . ROLE_LABELS[$keep] . ' akun sendiri tidak dapat dicabut.', 400);
+                    }
+                }
             }
-            // Admin hanya boleh memberi/mencabut role guru & santri
+            // Super Admin: semua role. Admin: hanya memberi/mencabut role guru & santri
             $assignable = assignableRoles($user);
             $touched = array_merge(array_diff($sortedNew, $oldRoles), array_diff($oldRoles, $sortedNew));
-            if (!empty(array_diff($touched, $assignable)) || !in_array($newPrimary, $assignable, true)) {
+            if (!empty(array_diff($touched, $assignable))) {
                 fail('Anda tidak dapat memberikan atau mencabut role tersebut.', 403);
+            }
+            if ($newPrimary !== $targetRole && !in_array($newPrimary, $assignable, true) && !($isSelf && in_array($newPrimary, $oldRoles, true))) {
+                fail('Anda tidak dapat menjadikan role tersebut sebagai role utama.', 403);
             }
             $rolesChanged = true;
         }
