@@ -111,6 +111,13 @@ export default function HasilUjianPage() {
   const [phase, setPhase] = useState(() => (shouldAnimate ? 'enter' : 'done'))
   const [countdown, setCountdown] = useState(5)
 
+  // Layar penuh dipertahankan selama countdown, baru dilepas setelah animasi selesai
+  useEffect(() => {
+    if (phase === 'done' && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {})
+    }
+  }, [phase])
+
   // State Pilihan Soal Aktif (null = Tampilan Grid/List Soal)
   const [selectedSoalIndex, setSelectedSoalIndex] = useState(null)
 

@@ -531,14 +531,12 @@ export default function ExamSession() {
         method: 'POST',
         body: { session_id: sessionId, answers: finalAnswers },
       })
-      // Ujian selesai: matikan pengawas SEBELUM keluar layar penuh, agar keluar fullscreen
-      // (atau pindah halaman) tidak dianggap pelanggaran yang men-suspend akun.
+      // Ujian selesai: matikan pengawas agar pindah halaman / keluar fullscreen nanti
+      // tidak dianggap pelanggaran yang men-suspend akun.
       setSessionGuard(false)
       clearLocalBackup()
       localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
-      if (document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {})
-      }
+      // Tetap layar penuh selama countdown; halaman hasil yang keluar dari fullscreen setelah selesai
       transitionNavigate(`/hasil?session_id=${sessionId}&animate=1`)
     } catch (err) {
       isSubmittingRef.current = false
