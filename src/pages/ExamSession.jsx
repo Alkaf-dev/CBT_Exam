@@ -63,6 +63,8 @@ export default function ExamSession() {
   const [isOffline, setIsOffline] = useState(!navigator.onLine)
   const [isSyncing, setIsSyncing] = useState(false)
   const isPunishingRef = useRef(false)
+  // true selama/sesudah submit: pengawas tidak boleh menghukum ujian yang sedang/sudah dikirim
+  const isSubmittingRef = useRef(false)
   const localBackupKey = `cbt_backup_exam_${id}_user_${userData?.id || 'guest'}`
 
   const saveLocalBackup = (nextAnswers, activeSessId = sessionId) => {
@@ -146,16 +148,21 @@ export default function ExamSession() {
 
   // Eksekusi hukuman seketika: Submit Ujian + Suspend Akun + Lempar ke /suspended
   const triggerViolationSuspend = async (type, description) => {
-    if (!isGuardActive() || isAdminPreview || !sessionId || isPunishingRef.current) return
+    if (!isGuardActive() || isAdminPreview || !sessionId || isPunishingRef.current || isSubmittingRef.current) return
     isPunishingRef.current = true
     clearLocalBackup()
     localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
 
     try {
-      await apiRequest('/sessions/suspend_and_submit.php', {
+      const res = await apiRequest('/sessions/suspend_and_submit.php', {
         method: 'POST',
         body: { session_id: sessionId, violation_type: type, description },
       })
+      // Ujian ternyata sudah terkirim sebelumnya: tidak ada hukuman, langsung ke hasil
+      if (res?.data?.suspended === false) {
+        transitionNavigate(`/hasil?session_id=${sessionId}`)
+        return
+      }
     } catch {
       // Tetap arahkan ke suspended meski koneksi terganggu
     }
@@ -473,7 +480,6 @@ export default function ExamSession() {
     syncSingleAnswerToServer(q, optionValue, sessionId).catch(() => {})
   }
 
-  const isSubmittingRef = useRef(false)
 
   // Submit → Pastikan semua jawaban tersinkron, lalu Auto-Grade ke MySQL
   const handleFinishExam = async () => {
@@ -506,6 +512,9 @@ export default function ExamSession() {
         method: 'POST',
         body: { session_id: sessionId, answers: finalAnswers },
       })
+      // Ujian selesai: matikan pengawas SEBELUM keluar layar penuh, agar keluar fullscreen
+      // (atau pindah halaman) tidak dianggap pelanggaran yang men-suspend akun.
+      setSessionGuard(false)
       clearLocalBackup()
       localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
       if (document.fullscreenElement && document.exitFullscreen) {

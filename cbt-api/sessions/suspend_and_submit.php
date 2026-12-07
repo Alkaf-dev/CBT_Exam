@@ -28,6 +28,12 @@ if ($user['role'] === 'santri' && $studentId !== (int) (studentIdForUser((int) $
     fail('Forbidden', 403);
 }
 
+// Ujian sudah dikirim (mis. santri keluar layar penuh sesudah menekan Submit):
+// bukan pelanggaran, jadi jangan catat dan jangan suspend akun.
+if ($session['status'] !== 'in_progress') {
+    ok(['suspended' => false], 'Ujian sudah dikirim sebelumnya.');
+}
+
 $violationType = trim((string) input('violation_type', 'UNKNOWN')) ?: 'UNKNOWN';
 $description = trim((string) input('description', ''));
 
@@ -53,4 +59,4 @@ try {
     fail('Gagal memproses pelanggaran: ' . $e->getMessage(), 500);
 }
 
-ok(null, 'Jawaban dikirim dan akun disuspend.');
+ok(['suspended' => true], 'Jawaban dikirim dan akun disuspend.');
