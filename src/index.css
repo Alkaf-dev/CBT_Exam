@@ -68,9 +68,9 @@ html[data-cbt-shield] body {
 html[data-cbt-shield] {
   background: #000;
 }
-/* Ujian tidak bisa dicetak / disimpan sebagai PDF */
+/* Halaman ujian yang sedang berlangsung tidak bisa dicetak / disimpan sebagai PDF */
 @media print {
-  body {
+  html[data-cbt-exam] body {
     display: none !important;
   }
 }

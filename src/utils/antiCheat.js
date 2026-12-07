@@ -237,6 +237,7 @@ export function startShortcutBlocker(_0x3a0) {
   // Perisai screenshot: sembunyikan isi ujian sesaat (layar kosong) agar alat tangkap layar
   // (Win+Shift+S, Snipping Tool, PrintScreen) hanya merekam layar kosong.
   let shieldTimer = null
+  document.documentElement.setAttribute('data-cbt-exam', '1')
   const raiseShield = (ms = 0) => {
     document.documentElement.setAttribute('data-cbt-shield', '1')
     if (shieldTimer) clearTimeout(shieldTimer)
@@ -409,6 +410,7 @@ export function startShortcutBlocker(_0x3a0) {
   return () => {
     clearWinWatch()
     lowerShield()
+    document.documentElement.removeAttribute('data-cbt-exam')
     if (navigator.keyboard && typeof navigator.keyboard.unlock === '\x66\x75\x6e\x63\x74\x69\x6f\x6e') {
       navigator.keyboard.unlock()
     }
