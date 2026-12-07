@@ -733,16 +733,19 @@ function DataSiswa({ mode = 'overview' }) {
                     NIP: {guru.nip || '-'} • Mapel: <span className="font-medium text-ink">{guru.mapel_diampu || 'Belum diatur'}</span>
                   </p>
                 </div>
-                <ButtonUni
-                  type="button"
-                  onClick={() => {
-                    setEditingGuru({ ...guru, subject_ids: guru.subject_ids || [] })
-                    setModalMode('edit_mapel')
-                  }}
-                  className="ml-auto h-10 shrink-0 rounded-lg px-4 text-sm"
-                >
-                  Atur Mapel
-                </ButtonUni>
+                {/* Mapel yang diampu memberi akses ke ujian mapel itu: hanya pengelola yang boleh mengatur */}
+                {isSuperAdmin && (
+                  <ButtonUni
+                    type="button"
+                    onClick={() => {
+                      setEditingGuru({ ...guru, subject_ids: guru.subject_ids || [] })
+                      setModalMode('edit_mapel')
+                    }}
+                    className="ml-auto h-10 shrink-0 rounded-lg px-4 text-sm"
+                  >
+                    Atur Mapel
+                  </ButtonUni>
+                )}
               </article>
             ))
           ) : (

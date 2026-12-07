@@ -418,6 +418,32 @@ try {
     }
     $owner = (int) $pdo->query("SELECT created_by FROM exams WHERE id = $guruExam")->fetchColumn();
     check('Ujian buatan guru otomatis miliknya', $st === 200 && $owner === $guruUser, "status $st, pemilik $owner");
+
+    // Guru pengampu & akses lewat mapel yang diampu
+    $guruTeacherId = (int) $pdo->query("SELECT id FROM teachers WHERE user_id = $guruUser")->fetchColumn();
+    $origOwner = (int) $pdo->query("SELECT created_by FROM exams WHERE id = $examOpen")->fetchColumn();
+    if ($guruExam > 0) {
+        http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'teacher_id' => $guruTeacherId + 999999], $g);
+        $own2 = (int) $pdo->query("SELECT created_by FROM exams WHERE id = $guruExam")->fetchColumn();
+        check('Guru tidak bisa mengganti guru pengampu', $own2 === $guruUser, "pemilik $own2");
+    }
+    [$st] = http('PUT', "$base/exams/manage.php", ['id' => $examOpen, 'teacher_id' => $guruTeacherId], $a);
+    $own3 = (int) $pdo->query("SELECT created_by FROM exams WHERE id = $examOpen")->fetchColumn();
+    [$st2] = http('GET', "$base/exams/questions.php?exam_id=$examOpen", null, $g);
+    check('Admin bisa menetapkan guru pengampu; guru lalu bisa membuka soalnya', $st === 200 && $own3 === $guruUser && $st2 === 200, "status $st/$st2, pemilik $own3");
+    $pdo->prepare('UPDATE exams SET created_by = ? WHERE id = ?')->execute([$origOwner, $examOpen]);
+    [$st] = http('PUT', "$base/users/manage.php", ['id' => $guruUser, 'action' => 'update_subjects', 'subject_ids' => [$subjectId]], $g);
+    $selfSubj = (int) $pdo->query("SELECT COUNT(*) FROM teacher_subjects WHERE teacher_id = $guruTeacherId")->fetchColumn();
+    check('Guru tidak bisa mengatur mapelnya sendiri (mapel memberi akses ujian)', $st === 403 && $selfSubj === 0, "status $st");
+    $pdo->prepare('INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)')->execute([$guruTeacherId, $subjectId]);
+    [$st] = http('GET', "$base/exams/questions.php?exam_id=$examOpen", null, $g);
+    [, $res] = http('GET', "$base/exams/manage.php", null, $g);
+    $ids = array_map(fn($e) => (int) $e['id'], $res['data'] ?? []);
+    [$st3] = http('GET', "$base/sessions/results.php?session_id=$sessionId", null, $g);
+    check('Guru otomatis mengakses ujian mapel yang ia ampu (soal, daftar, hasil)', $st === 200 && in_array($examOpen, $ids, true) && $st3 === 200, "status $st/$st3");
+    $pdo->prepare('DELETE FROM teacher_subjects WHERE teacher_id = ? AND subject_id = ?')->execute([$guruTeacherId, $subjectId]);
+    [$st] = http('GET', "$base/exams/questions.php?exam_id=$examOpen", null, $g);
+    check('Tanpa mapel yang diampu, akses guru ke ujian itu dicabut lagi', $st === 403, "status $st");
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);
     [$st2] = http('GET', "$base/exams/questions.php?exam_id=$guruExam", null, $g);
     check('Guru bisa mengubah ujian & soal miliknya', $st === 200 && $st2 === 200, "status $st / $st2");

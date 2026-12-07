@@ -243,8 +243,9 @@ if ($method === 'POST') {
 }
 
 if ($method === 'PUT' || $method === 'PATCH') {
-    // Guru hanya boleh memperbarui mapel miliknya sendiri; selebihnya khusus pengelola
-    if (!$isManager && !((string) input('action', '') === 'update_subjects' && $user['role'] === 'guru')) {
+    // Khusus pengelola. Termasuk mapel guru: mapel yang diampu memberi akses ke ujian mapel tersebut,
+    // jadi guru tidak boleh mengatur mapelnya sendiri.
+    if (!$isManager) {
         fail('Hanya Super Admin atau Admin yang dapat mengubah data user.', 403);
     }
 

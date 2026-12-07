@@ -45,7 +45,9 @@ if ($method === 'GET') {
                    (SELECT COUNT(*) FROM exam_sessions es2 WHERE es2.exam_id = e.id AND es2.status = 'submitted'
                       AND EXISTS (SELECT 1 FROM questions q2 WHERE q2.exam_id = e.id
                         AND (q2.tipe = 'esai' OR (q2.tipe = 'isian' AND (q2.kunci_text IS NULL OR TRIM(q2.kunci_text) = ''))))) AS perlu_koreksi,
-                   (SELECT COUNT(*) FROM exam_sessions es3 WHERE es3.exam_id = e.id) AS jumlah_peserta";
+                   (SELECT COUNT(*) FROM exam_sessions es3 WHERE es3.exam_id = e.id) AS jumlah_peserta,
+                   (SELECT u.nama_lengkap FROM users u WHERE u.id = e.created_by) AS nama_pengampu,
+                   (SELECT t.id FROM teachers t WHERE t.user_id = e.created_by LIMIT 1) AS pengampu_teacher_id";
     $sql = "SELECT e.*, s.name AS mapel, s.kode AS kode,
                    (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ')
                       FROM exam_classes ec JOIN classes c ON c.id = ec.class_id
@@ -61,12 +63,12 @@ if ($method === 'GET') {
                      ORDER BY er.id DESC LIMIT 1) AS nilai" . $staffCols . "
             FROM exams e
             LEFT JOIN subjects s ON s.id = e.subject_id
-            WHERE e.deleted_at IS NULL" . ($user['role'] === 'guru' ? ' AND e.created_by = ?' : '') . "
+            WHERE e.deleted_at IS NULL" . ($user['role'] === 'guru' ? ' AND ' . guruExamScopeSql((int) $uid) : '') . "
             ORDER BY e.tanggal DESC, e.id DESC";
 
     $stmt = db()->prepare($sql);
-    // Guru hanya melihat ujian miliknya; Super Admin & Admin melihat semua
-    $stmt->execute($user['role'] === 'guru' ? [$studentId, $studentId, $uid] : [$studentId, $studentId]);
+    // Guru melihat ujian miliknya + ujian mapel yang ia ampu; Super Admin & Admin melihat semua
+    $stmt->execute([$studentId, $studentId]);
     $rows = $stmt->fetchAll();
 
     $isStudent = $user['role'] === 'santri';
@@ -100,7 +102,8 @@ if ($method === 'GET') {
             'semester_ke' => $e['semester_ke'] !== null ? (int) $e['semester_ke'] : null,
             'tahun_ajaran' => $e['tahun_ajaran'],
             'session_status' => $e['session_status'],
-            'nilai' => $e['nilai'] !== null ? (float) $e['nilai'] : null,
+            // Nilai tidak dikirim ke santri (hasil ujian hanya untuk guru & admin)
+            'nilai' => !$isStudent && $e['nilai'] !== null ? (float) $e['nilai'] : null,
             'created_at' => $e['created_at'],
             // Dihitung dengan jam server, agar tampilan tidak bergantung pada jam perangkat santri
             'detik_menuju_mulai' => ($w = examWindow($e)) !== null ? $w[0] - $now : null,
@@ -112,6 +115,8 @@ if ($method === 'GET') {
                 'jumlah_soal' => (int) $e['jumlah_soal'],
                 'perlu_koreksi' => (int) $e['perlu_koreksi'],
                 'jumlah_peserta' => (int) $e['jumlah_peserta'],
+                'nama_pengampu' => $e['nama_pengampu'],
+                'pengampu_teacher_id' => $e['pengampu_teacher_id'] !== null ? (int) $e['pengampu_teacher_id'] : null,
             ];
         }
     }
@@ -327,6 +332,18 @@ if ($method === 'POST' || $method === 'PUT' || $method === 'PATCH') {
         if (input('acak_opsi') !== null) {
             $fields[] = 'acak_opsi = ?';
             $values[] = (int) (bool) input('acak_opsi');
+        }
+        // Ganti guru pengampu (pemilik ujian): hanya Super Admin & Admin
+        $newTeacherId = (int) input('teacher_id', 0);
+        if ($newTeacherId > 0 && isManager($user)) {
+            $tu = db()->prepare("SELECT t.user_id FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = ? AND u.deleted_at IS NULL LIMIT 1");
+            $tu->execute([$newTeacherId]);
+            $teacherUserId = $tu->fetchColumn();
+            if ($teacherUserId === false) {
+                throw new RuntimeException('Guru pengampu tidak ditemukan.');
+            }
+            $fields[] = 'created_by = ?';
+            $values[] = (int) $teacherUserId;
         }
 
         $values[] = $id;

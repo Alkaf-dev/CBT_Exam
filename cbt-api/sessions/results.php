@@ -187,8 +187,7 @@ if ($method === 'GET') {
     }
 
     if ($user['role'] === 'guru') {
-        $where .= ' AND e.created_by = ?';
-        $params[] = (int) $user['id'];
+        $where .= ' AND ' . guruExamScopeSql((int) $user['id']);
     }
     if ($user['role'] === 'santri') {
         $own = studentIdForUser((int) $user['id']);

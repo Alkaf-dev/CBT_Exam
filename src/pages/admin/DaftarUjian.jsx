@@ -547,6 +547,84 @@ function DuplicateExamDialog({ exam, classes, onClose, onDone }) {
   )
 }
 
+// Ganti guru pengampu (pemilik) ujian. Bisa sekaligus untuk semua ujian mapel yang sama
+// (berguna untuk ujian hasil impor admin yang belum punya guru).
+function AssignTeacherDialog({ exam, exams, teachers, onClose, onDone }) {
+  const [teacherId, setTeacherId] = useState(() => String(exam.pengampu_teacher_id || teachers[0]?.id || ''))
+  const sameSubject = exams.filter((e) => Number(e.subject_id) === Number(exam.subject_id))
+  const [applyAll, setApplyAll] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleSave = async (event) => {
+    event.preventDefault()
+    if (!teacherId) return
+    setSaving(true)
+    setError('')
+    const targets = applyAll ? sameSubject : [exam]
+    let ok = 0
+    for (const t of targets) {
+      try {
+        await apiRequest('/exams/manage.php', { method: 'PUT', body: { id: t.id, teacher_id: Number(teacherId) } })
+        ok++
+      } catch (err) {
+        setError(err.message || 'Gagal mengganti guru pengampu.')
+      }
+    }
+    const nama = teachers.find((t) => String(t.id) === teacherId)?.nama_lengkap || 'guru'
+    if (ok > 0) {
+      onDone(`${ok} ujian${exam.mapel ? ` ${exam.mapel}` : ''} sekarang dipegang ${nama}.`)
+    } else {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-sm"
+      onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}
+    >
+      <CardUni role="dialog" aria-modal="true" aria-labelledby="assign-title" className="h-max w-full max-w-md p-0 shadow-xl">
+        <form onSubmit={handleSave}>
+          <header className="border-b border-line px-6 py-4">
+            <h2 id="assign-title" className="text-lg font-medium">Guru Pengampu</h2>
+            <p className="text-sm text-th-grey">
+              {exam.mapel || exam.judul}{exam.kelas ? ` · Kelas ${exam.kelas}` : ''} · {exam.tipe}
+            </p>
+          </header>
+          <div className="flex flex-col gap-4 p-6">
+            <p className="text-sm text-th-grey">
+              Guru pengampu dapat mengelola soal, memantau, mengoreksi, dan melihat nilai ujian ini.
+              Guru yang mengampu mapel <b className="text-ink">{exam.mapel || '-'}</b> (diatur di Data User) juga otomatis mendapat akses.
+            </p>
+            {teachers.length === 0 ? (
+              <p className="text-sm text-th-rose-darker">Belum ada akun guru. Buat dulu di menu Data User.</p>
+            ) : (
+              <label className="flex flex-col gap-2 text-sm text-th-grey">
+                Guru
+                <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className={inputClassName}>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.nama_lengkap}</option>)}
+                </select>
+              </label>
+            )}
+            {sameSubject.length > 1 && (
+              <label className="flex cursor-pointer items-start gap-2 text-sm text-th-grey">
+                <input type="checkbox" checked={applyAll} onChange={(e) => setApplyAll(e.target.checked)} className="mt-0.5" />
+                <span>Terapkan ke semua ujian mapel {exam.mapel} ({sameSubject.length} ujian)</span>
+              </label>
+            )}
+            {error && <p role="alert" className="text-sm text-th-rose-darker">{error}</p>}
+          </div>
+          <footer className="flex gap-2 border-t border-line px-6 py-4">
+            <ButtonUni type="button" onClick={onClose} disabled={saving} className="flex-1 border border-line bg-transparent text-th-grey">Batal</ButtonUni>
+            <ButtonUni type="submit" disabled={saving || !teacherId} className="flex-[2] bg-th-blue text-th-blue-darker">{saving ? 'Menyimpan...' : 'Simpan'}</ButtonUni>
+          </footer>
+        </form>
+      </CardUni>
+    </div>
+  )
+}
+
 // ---------- Alur ujian: Soal -> Aktivasi -> Berlangsung -> Koreksi -> Nilai ----------
 const isEnded = (ex) => ex.status === 'selesai' || (ex.status === 'aktif' && Number(ex.detik_menuju_selesai) < 0)
 
@@ -600,7 +678,7 @@ function ExamStepper({ exam }) {
   )
 }
 
-function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete, onKoreksi, onDuplicate, onExport }) {
+function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete, onKoreksi, onDuplicate, onExport, onAssignTeacher }) {
   const stage = stageOf(exam)
   const adaSoal = Number(exam.jumlah_soal) > 0
   const terjadwal = stage === 'berlangsung' && Number(exam.detik_menuju_mulai) > 0
@@ -647,6 +725,21 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
           <span className="text-xs text-th-grey">
             {Number(exam.jumlah_soal) || 0} soal{Number(exam.jumlah_peserta) > 0 ? ` · ${exam.jumlah_peserta} peserta` : ''}
           </span>
+          {onAssignTeacher ? (
+            <button
+              type="button"
+              onClick={() => onAssignTeacher(exam)}
+              title="Ganti guru pengampu"
+              className="flex cursor-pointer items-center gap-1 text-xs text-th-grey underline-offset-2 hover:text-ink hover:underline"
+            >
+              <i className="fi fi-rr-chalkboard-user text-[10px]" aria-hidden="true" />
+              {exam.pengampu_teacher_id ? exam.nama_pengampu : 'Belum ada guru pengampu'}
+            </button>
+          ) : exam.pengampu_teacher_id ? (
+            <span className="flex items-center gap-1 text-xs text-th-grey">
+              <i className="fi fi-rr-chalkboard-user text-[10px]" aria-hidden="true" /> {exam.nama_pengampu}
+            </span>
+          ) : null}
           {note && <span className="text-xs font-medium text-th-grey">{note}</span>}
           {stage === 'berlangsung' && Number(exam.perlu_koreksi) > 0 && (
             <button type="button" onClick={() => onKoreksi(exam)} className="flex cursor-pointer items-center gap-1 text-xs font-medium text-th-blue-darker underline underline-offset-2">
@@ -724,6 +817,7 @@ function DaftarUjian() {
   const [notice, setNotice] = useState('')
   const [undoExam, setUndoExam] = useState(null) // ujian yang baru dihapus (bisa diurungkan)
   const [duplicateTarget, setDuplicateTarget] = useState(null)
+  const [assignTarget, setAssignTarget] = useState(null)
   const [deletedExams, setDeletedExams] = useState(null) // null = belum dibuka
   const [showAllExams, setShowAllExams] = useState(false)
   const [exams, setExams] = useState([])
@@ -964,6 +1058,7 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
                       onKoreksi={openKoreksi}
                       onDuplicate={setDuplicateTarget}
                       onExport={exportExam}
+                      onAssignTeacher={isSuperAdmin ? setAssignTarget : undefined}
                     />
                   </li>
                 ))}
@@ -1022,6 +1117,21 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
             )
           )}
         </section>
+      )}
+
+      {assignTarget && (
+        <AssignTeacherDialog
+          exam={assignTarget}
+          exams={exams}
+          teachers={teachers}
+          onClose={() => setAssignTarget(null)}
+          onDone={(message) => {
+            setAssignTarget(null)
+            setUndoExam(null)
+            setNotice(message)
+            loadData()
+          }}
+        />
       )}
 
       {duplicateTarget && (

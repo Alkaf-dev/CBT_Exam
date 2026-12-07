@@ -14,8 +14,8 @@ $user = requireAdmin();
 $manager = isManager($user);
 $uid = (int) $user['id'];
 
-// Batasi ke ujian milik guru bila bukan pengelola
-$scope = $manager ? '' : ' AND e.created_by = ' . $uid;
+// Batasi ke ujian guru (miliknya atau dari mapel yang ia ampu) bila bukan pengelola
+$scope = $manager ? '' : ' AND ' . guruExamScopeSql($uid);
 
 // Soal yang butuh koreksi manual: esai, atau isian tanpa kunci
 const NEEDS_MANUAL = "EXISTS (SELECT 1 FROM questions q WHERE q.exam_id = e.id

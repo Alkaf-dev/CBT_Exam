@@ -436,8 +436,18 @@ function isManager(array $user): bool
 }
 
 /**
+ * Syarat SQL ujian yang boleh diakses seorang guru: ujian miliknya (guru pengampu / created_by)
+ * ATAU ujian dari mapel yang ia ampu (teacher_subjects, diatur di Data User).
+ */
+function guruExamScopeSql(int $userId, string $alias = 'e'): string
+{
+    return "($alias.created_by = $userId OR $alias.subject_id IN (
+                SELECT ts.subject_id FROM teacher_subjects ts JOIN teachers t ON t.id = ts.teacher_id WHERE t.user_id = $userId))";
+}
+
+/**
  * Apakah user (role aktif) boleh mengubah ujian ini?
- * Super Admin & Admin: semua ujian. Guru: hanya ujian miliknya (created_by).
+ * Super Admin & Admin: semua ujian. Guru: ujian miliknya atau dari mapel yang ia ampu.
  */
 function canManageExam(array $user, int $examId): bool
 {
@@ -447,10 +457,9 @@ function canManageExam(array $user, int $examId): bool
     if ($user['role'] !== 'guru') {
         return false;
     }
-    $stmt = db()->prepare('SELECT created_by FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $stmt = db()->prepare('SELECT 1 FROM exams e WHERE e.id = ? AND e.deleted_at IS NULL AND ' . guruExamScopeSql((int) $user['id']) . ' LIMIT 1');
     $stmt->execute([$examId]);
-    $owner = $stmt->fetchColumn();
-    return $owner !== false && (int) $owner === (int) $user['id'];
+    return $stmt->fetchColumn() !== false;
 }
 function requireExamAccess(array $user, int $examId): void
 {
