@@ -17,6 +17,7 @@ export function ExamCard({
   actionClassName = '',
   examLabelOverride,
   extraAction = null, // elemen tambahan di samping tombol utama (mode list), mis. tombol Aktivasi
+  actionDisabled = false, // tombol tampil tapi tidak bisa diklik (mis. ujian santri yang sudah dikerjakan)
 }) {
   const isList = cardStyle === 'list'
   // remedial = derived (dari hasil ujian), di-override jadi "status tampilan"
@@ -123,7 +124,7 @@ export function ExamCard({
     : jamTeks
 
   const handleClick = () => {
-    if (status === 'draft' && !onAction) return
+    if (actionDisabled || (status === 'draft' && !onAction)) return
     if (onAction) onAction(examData)
   }
 
@@ -167,7 +168,7 @@ export function ExamCard({
 
         {/* Tombol Action Mode Card */}
         {!isList && config.showBtnInCard && (
-          <ButtonUni className={`shrink-0 ${config.btnClass} ${actionClassName}`} onClick={handleClick}>
+          <ButtonUni className={`shrink-0 ${config.btnClass} ${actionClassName}`} onClick={handleClick} disabled={actionDisabled}>
             {actionLabel ?? config.btnText}
           </ButtonUni>
         )}
@@ -177,7 +178,7 @@ export function ExamCard({
       {isList && (
         <span className="flex shrink-0 items-center gap-2">
           {extraAction}
-          <ButtonUni className={`shrink-0 ${config.btnClass} ${actionClassName}`} onClick={handleClick}>
+          <ButtonUni className={`shrink-0 ${config.btnClass} ${actionClassName}`} onClick={handleClick} disabled={actionDisabled}>
             {actionLabel ?? config.btnText}
           </ButtonUni>
         </span>

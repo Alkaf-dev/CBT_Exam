@@ -61,10 +61,9 @@ function Exams() {
 
   // Trigger aksi ketika tombol di kartu ujian diklik
   const handleExamAction = (exam) => {
+    // Ujian yang sudah dikerjakan tidak membuka hasil: santri tidak dapat melihat nilainya
     if (exam.status === 'aktif') {
       openStartExamPopup(exam)
-    } else if (exam.hasil?.session_id || exam.session_id) {
-      transitionNavigate(`/hasil?session_id=${exam.hasil?.session_id || exam.session_id}`)
     }
   }
 
@@ -111,6 +110,7 @@ function Exams() {
                   examData={exam}
                   cardStyle="list"
                   onAction={handleExamAction}
+                  {...(exam.status === 'selesai' ? { actionLabel: 'Sudah Dikerjakan', actionDisabled: true } : {})}
                 />
               </li>
             ))
@@ -131,6 +131,7 @@ function Exams() {
                   examData={exam}
                   cardStyle="list"
                   onAction={handleExamAction}
+                  {...(exam.status === 'selesai' ? { actionLabel: 'Sudah Dikerjakan', actionDisabled: true } : {})}
                 />
               </li>
             ))

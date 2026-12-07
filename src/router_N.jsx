@@ -1,4 +1,4 @@
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, Navigate } from 'react-router'
 import { TransitionGate } from './context/TransitionContext'
 import RequireAuth from './components/RequireAuth'
 import Theme from './pages/Theme'
@@ -7,7 +7,6 @@ import ThemeAdmin from './pages/admin/ThemeAdmin'
 import Exams from './pages/Exams'
 import ExamSession from './pages/ExamSession'
 import HasilUjianPage from './pages/HasilUjianPage'
-import RekapUjian from './pages/RekapUjian'
 import Suspended from './pages/Suspended'
 import Testing from './components/atom/Testing'
 import Auth from './pages/Auth'
@@ -34,7 +33,8 @@ export const router = createBrowserRouter([
             children: [
               { index: true, element: <Dashboard /> },
               { path: 'semua-ujian', element: <Exams /> },
-              { path: 'rekap-ujian', element: <RekapUjian /> },
+              // Rekap nilai tidak lagi ditampilkan untuk santri (nilai hanya untuk guru & admin)
+              { path: 'rekap-ujian', element: <Navigate to="/" replace /> },
             ],
           },
           {

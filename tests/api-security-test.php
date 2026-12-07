@@ -190,6 +190,16 @@ try {
     check('Nilai = jumlah poin yang diperoleh (10 dari 40 poin)', (float) ($g1['nilai'] ?? -1) === 10.0 && (float) $g1['max_poin'] === 40.0, 'nilai ' . var_export($g1['nilai'] ?? null, true));
     check('Ketuntasan memakai persentase poin terhadap KKM', ($g1['status'] ?? '') === 'remedial', 'status ' . var_export($g1['status'] ?? null, true));
 
+    // Santri tidak boleh melihat hasil ujiannya sendiri (nilai/detail jawaban hanya untuk staf)
+    [$st] = http('GET', "$base/sessions/results.php?session_id=$sessionId", null, $s);
+    check('Santri tidak bisa melihat detail hasil ujian yang sudah selesai', $st === 403, "status $st");
+    [$st, $res] = http('GET', "$base/sessions/results.php", null, $s);
+    $mine = array_values(array_filter($res['data'] ?? [], fn ($r) => (int) ($r['session_id'] ?? 0) === $sessionId))[0] ?? null;
+    check('Daftar hasil santri tanpa nilai (hanya penanda sudah dikerjakan)', $st === 200 && $mine !== null && !array_key_exists('nilai', $mine) && !array_key_exists('jumlah_benar', $mine), "status $st");
+    [$st] = http('POST', "$base/sessions/suspend_and_submit.php", ['session_id' => $sessionId, 'violation_type' => 'EXIT_FULLSCREEN'], $s);
+    $susp = $pdo->query("SELECT status FROM users WHERE id = $santriUser")->fetchColumn();
+    check('Keluar layar penuh sesudah submit tidak men-suspend akun', $st === 200 && $susp !== 'suspended', "status $st, user $susp");
+
     echo PHP_EOL . "Data pengguna" . PHP_EOL;
     [$st] = http('GET', "$base/users/manage.php", null, $s);
     check('Santri tidak bisa melihat daftar user', $st === 403, "status $st");

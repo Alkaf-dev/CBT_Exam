@@ -75,8 +75,9 @@ if ($method === 'GET') {
             fail('Sesi tidak ditemukan.', 404);
         }
 
-        if ($user['role'] === 'santri' && (int) $session['student_id'] !== (int) (studentIdForUser((int) $user['id']) ?? -1)) {
-            fail('Forbidden', 403);
+        // Santri tidak boleh melihat hasil/detail jawaban ujiannya (nilai hanya untuk guru & admin)
+        if ($user['role'] === 'santri') {
+            fail('Hasil ujian tidak ditampilkan untuk santri.', 403);
         }
         if (isStaff($user)) {
             requireExamAccess($user, (int) $session['exam_id']);
@@ -198,6 +199,11 @@ if ($method === 'GET') {
     $stmt = db()->prepare(resultListSql($where));
     $stmt->execute($params);
     $rows = array_map('mapResultRow', $stmt->fetchAll());
+    if ($user['role'] === 'santri') {
+        // Santri hanya perlu tahu ujian mana yang sudah dikerjakan, tanpa nilai/benar/salah
+        $allowed = ['id', 'session_id', 'exam_id', 'judul', 'tipe', 'tanggal', 'mapel', 'kode', 'semester', 'session_status', 'started_at', 'submitted_at'];
+        $rows = array_map(fn($r) => array_intersect_key($r, array_flip($allowed)), $rows);
+    }
     ok($rows, 'OK');
 }
 

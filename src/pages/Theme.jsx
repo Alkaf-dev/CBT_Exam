@@ -11,7 +11,6 @@ import { ROLE_LABEL, homeForRole } from '../data/roles'
 const studentNavigationLinks = [
   { title: 'Dashboard', icon: 'fi-rr-house-blank', activeIcon: 'fi-sr-house-blank', to: '/' },
   { title: 'Semua Ujian', icon: 'fi-rr-clipboard', activeIcon: 'fi-sr-clipboard', to: 'semua-ujian' },
-  { title: 'Rekap Nilai', icon: 'fi-rr-chart-simple', activeIcon: 'fi-sr-chart-simple', to: 'rekap-ujian' },
   // { title: 'Hasil Ujian', icon: 'fi-rr-stats', to: 'hasil-ujian' },
 ]
 

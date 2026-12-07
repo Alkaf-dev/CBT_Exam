@@ -94,10 +94,8 @@ function Dashboard() {
   const openStartExamPopup = useCBTStore((state) => state.openStartExamPopup)
 
   const handleExamClick = (exam) => {
-    if (exam.session_status === 'submitted' || exam.session_status === 'graded') {
-      transitionNavigate(`/hasil?session_id=${exam.session_id}`)
-      return
-    }
+    // Ujian yang sudah dikerjakan: santri tidak dapat melihat hasilnya
+    if (exam.session_status === 'submitted' || exam.session_status === 'graded') return
     if (exam.status === 'aktif' || exam.status === 'active') {
       openStartExamPopup({ ...exam, kelas: userData?.kelas || 'XII' })
     }
@@ -190,6 +188,7 @@ function Dashboard() {
                   examData={exam}
                   cardStyle="card"
                   onAction={handleExamClick}
+                  {...(exam.status === 'selesai' ? { actionLabel: 'Sudah Dikerjakan', actionDisabled: true } : {})}
                 />
               ))
             ) : (

@@ -26,8 +26,8 @@ const SYNC_STEPS = {
   5: 'Menyimpan Lembar Jawaban...',
   4: 'Mengaktifkan Koneksi WiFi...',
   3: 'Mengirim Jawaban ke Server...',
-  2: 'Memproses Nilai & Hasil...',
-  1: 'Mengambil Data Hasil Ujian...',
+  2: 'Memverifikasi Jawaban...',
+  1: 'Menyelesaikan Ujian...',
   0: 'Selesai!',
 }
 
@@ -39,6 +39,8 @@ export default function HasilUjianPage() {
   const sessionId = searchParams.get('session_id')
   const shouldAnimate = searchParams.get('animate') === '1'
   const userData = useCBTStore((state) => state.userData)
+  // Hasil & detail jawaban hanya untuk staf; santri cukup melihat konfirmasi bahwa jawabannya terkirim
+  const canSeeResult = ['super_admin', 'admin', 'guru'].includes(userData?.role)
 
   const [examResult, setExamResult] = useState({
     judul: 'Memuat Hasil...',
@@ -52,6 +54,7 @@ export default function HasilUjianPage() {
 
   useEffect(() => {
     async function loadResult() {
+      if (!canSeeResult) return
       try {
         let targetSessionId = sessionId
         if (!targetSessionId) {
@@ -103,7 +106,7 @@ export default function HasilUjianPage() {
       }
     }
     loadResult()
-  }, [sessionId, userData])
+  }, [sessionId, userData, canSeeResult])
 
   const [phase, setPhase] = useState(() => (shouldAnimate ? 'enter' : 'done'))
   const [countdown, setCountdown] = useState(5)
@@ -160,8 +163,31 @@ export default function HasilUjianPage() {
 
   return (
     <div className="relative w-full min-h-screen">
+      {/* TAMPILAN 2a: SANTRI — hanya konfirmasi, tanpa nilai & detail jawaban */}
+      {(phase === 'exit' || phase === 'done') && !canSeeResult && (
+        <div className="flex flex-col items-center justify-between min-h-screen py-6 mx-auto font-sans select-none w-full max-w-xl px-4 bg-page text-ink md:p-6">
+          <main className="flex flex-col items-center justify-center w-full gap-6 py-6 mx-auto my-auto text-center">
+            <div className="flex items-center justify-center rounded-full size-20 bg-th-blue border-[1.2px] border-th-blue-dark">
+              <i className="text-3xl fi fi-sr-check text-th-blue-darker -mb-1" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold font-title">Ujian Selesai</h1>
+              <p className="text-base text-th-grey">
+                Jazakumullahu khairan{userData?.nama?.panggilan ? `, ${userData.nama.panggilan}` : ''}. Jawaban Antum sudah terkirim dan tersimpan.
+              </p>
+            </div>
+            <ButtonUni onClick={() => transitionNavigate('/semua-ujian')} className="px-8 py-4 text-sm font-bold gap-2 bg-primary">
+              Kembali ke Semua Ujian <BackIcon className='size-6 -my-1'/>
+            </ButtonUni>
+          </main>
+          <p className="text-sm font-light text-th-grey">
+            CBT PTP ABU DZAR 2026 © | Rights are reserved.
+          </p>
+        </div>
+      )}
+
       {/* TAMPILAN 2: HALAMAN HASIL (render saat exit, di belakang bg) */}
-      {(phase === 'exit' || phase === 'done') && (
+      {(phase === 'exit' || phase === 'done') && canSeeResult && (
         <div className="flex flex-col items-center justify-between min-h-screen py-6 mx-auto font-sans select-none w-3xl bg-page text-ink md:p-6">
           <main className="flex flex-col items-center justify-center w-full gap-6 py-6 mx-auto my-auto">
             {/* HEADER JUDUL UJIAN */}
