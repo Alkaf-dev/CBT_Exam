@@ -234,6 +234,26 @@ export function startShortcutBlocker(_0x3a0) {
   let winTimer = null
   let oskComboCompleted = false
 
+  // Perisai screenshot: sembunyikan isi ujian sesaat (layar kosong) agar alat tangkap layar
+  // (Win+Shift+S, Snipping Tool, PrintScreen) hanya merekam layar kosong.
+  let shieldTimer = null
+  const raiseShield = (ms = 0) => {
+    document.documentElement.setAttribute('data-cbt-shield', '1')
+    if (shieldTimer) clearTimeout(shieldTimer)
+    shieldTimer = ms > 0 ? setTimeout(lowerShield, ms) : null
+  }
+  const lowerShield = () => {
+    if (shieldTimer) clearTimeout(shieldTimer)
+    shieldTimer = null
+    document.documentElement.removeAttribute('data-cbt-shield')
+  }
+  // Timpa clipboard agar gambar hasil PrintScreen tidak bisa di-paste ke tempat lain
+  const wipeClipboard = () => {
+    try {
+      navigator.clipboard?.writeText?.(' ').catch(() => {})
+    } catch { /* ignore */ }
+  }
+
   const clearWinWatch = () => {
     if (winTimer) {
       clearTimeout(winTimer)
@@ -261,6 +281,8 @@ export function startShortcutBlocker(_0x3a0) {
     // - Jika Ctrl sudah ditahan (Ctrl + Win), anggap aman (menuju Win + Ctrl + O)
     // - Jika Win ditekan sendirian tanpa Ctrl, tunggu 400ms apakah Ctrl menyusul; jika tidak, suspend
     if (_0x3a3 === 'meta' || _0x3a3 === 'os') {
+      // Tombol Windows ditekan: langsung kosongkan layar sebelum Shift+S (snip) sempat menyusul
+      raiseShield()
       oskComboCompleted = _0x3a2.ctrlKey
       clearWinWatch()
       if (!_0x3a2.ctrlKey) {
@@ -331,7 +353,16 @@ export function startShortcutBlocker(_0x3a0) {
 
   const handleWinKeyUp = (e) => {
     const k = (e.key || '').toLowerCase()
+    // Windows menelan keydown PrintScreen; yang sampai ke browser hanya keyup-nya
+    if (k === 'printscreen' || e.code === 'PrintScreen') {
+      raiseShield(1500)
+      wipeClipboard()
+      _0x3a0?.('SCREENSHOT', 'Percobaan mengambil screenshot (tombol PrintScreen)')
+      return
+    }
     if (k === 'meta' || k === 'os') {
+      // Layar ditampilkan lagi sesaat setelah tombol Windows dilepas
+      raiseShield(400)
       if (winTimer && !oskComboCompleted) {
         clearWinWatch()
         _0x3a0?.('SHORTCUT_WIN', 'Percobaan membuka Start Menu Windows')
@@ -377,6 +408,7 @@ export function startShortcutBlocker(_0x3a0) {
 
   return () => {
     clearWinWatch()
+    lowerShield()
     if (navigator.keyboard && typeof navigator.keyboard.unlock === '\x66\x75\x6e\x63\x74\x69\x6f\x6e') {
       navigator.keyboard.unlock()
     }

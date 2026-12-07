@@ -60,3 +60,17 @@
   :focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 45%, transparent); outline-offset: 2px; }
   i[class*="fi"] { line-height: 70%; }
 }
+
+/* Perisai screenshot saat ujian (lihat antiCheat.js): isi halaman disembunyikan sesaat */
+html[data-cbt-shield] body {
+  visibility: hidden;
+}
+html[data-cbt-shield] {
+  background: #000;
+}
+/* Ujian tidak bisa dicetak / disimpan sebagai PDF */
+@media print {
+  body {
+    display: none !important;
+  }
+}
