@@ -14,3 +14,12 @@
   RewriteCond %{REQUEST_URI} !^/cbt-api/
   RewriteRule . /index.html [L]
 </IfModule>
+
+# index.html selalu diperiksa ulang ke server, agar setelah update santri langsung
+# memakai versi terbaru (bukan salinan lama di cache browser). File di assets/
+# namanya berubah setiap build, jadi aman di-cache lama.
+<IfModule mod_headers.c>
+  <FilesMatch "^index\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
