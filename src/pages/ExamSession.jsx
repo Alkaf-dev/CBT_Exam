@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ExamOption, ExamOptions } from '../components/atom/ExamOption'
 import { ExamInput } from '../components/atom/ExamInput'
+import { ArabicKeyboard } from '../components/ArabicKeyboard'
 import { ButtonUni } from '../components/atom/Button'
 import { motion } from 'framer-motion'
 import { useTransitionNavigate } from '../context/TransitionContext'
@@ -54,6 +55,11 @@ export default function ExamSession() {
 
   const [currentIndex, setCurrentIndex] = useState(0)
   const [answers, setAnswers] = useState({})
+  // Keyboard Arab di layar untuk soal isian/esai (tetap terbuka saat pindah soal)
+  const [showArabicKb, setShowArabicKb] = useState(false)
+  const answerInputRef = useRef(null)
+  // Jeda simpan jawaban teks ke server (per soal) agar tidak satu request per ketikan
+  const textSyncTimers = useRef({})
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [showUnansweredReminder, setShowUnansweredReminder] = useState(false)
   const [phase, setPhase] = useState('prepare')
@@ -477,6 +483,16 @@ export default function ExamSession() {
     const q = questions.find((item) => item.id === qId)
     if (!q) return
 
+    // Jawaban teks (isian/esai) disimpan setelah santri berhenti mengetik sejenak;
+    // tetap aman karena backup lokal langsung tersimpan dan submit mengirim semua jawaban.
+    if (typeof optionValue === 'string') {
+      clearTimeout(textSyncTimers.current[qId])
+      textSyncTimers.current[qId] = setTimeout(() => {
+        delete textSyncTimers.current[qId]
+        syncSingleAnswerToServer(q, optionValue, sessionId).catch(() => {})
+      }, 1000)
+      return
+    }
     syncSingleAnswerToServer(q, optionValue, sessionId).catch(() => {})
   }
 
@@ -499,6 +515,9 @@ export default function ExamSession() {
     }
 
     isSubmittingRef.current = true
+    // Simpan tertunda tidak diperlukan lagi: semua jawaban ikut dikirim bersama submit
+    Object.values(textSyncTimers.current).forEach(clearTimeout)
+    textSyncTimers.current = {}
     try {
       // Semua jawaban dikirim dalam SATU request bersama submit (bukan satu request per soal),
       // agar submit serentak satu kelas tidak menghabiskan batas koneksi database hosting.
@@ -578,6 +597,24 @@ export default function ExamSession() {
       </div>
     )
   }
+
+  // Tombol buka/tutup keyboard Arab di bawah kolom jawaban isian & esai
+  const arabicKeyboardToggle = (
+    <div className="mt-2 flex justify-end">
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setShowArabicKb((v) => !v)}
+        aria-pressed={showArabicKb}
+        className={`flex h-9 cursor-pointer items-center gap-2 rounded-xl border-[1.2px] px-3 text-sm transition-colors ${
+          showArabicKb ? 'border-th-blue-dark bg-th-blue text-th-blue-darker' : 'border-line bg-primary text-th-grey hover:bg-page'
+        }`}
+      >
+        <i className="fi fi-rr-keyboard -mb-1" aria-hidden="true" />
+        {showArabicKb ? 'Tutup Keyboard Arab' : 'Keyboard Arab'} <span lang="ar" className="text-base">ع</span>
+      </button>
+    </div>
+  )
 
   return (
     <div className="min-h-screen w-[70%] mx-auto bg-page text-ink flex flex-col items-center justify-between py-6 md:p-6 font-sans select-none h-full">
@@ -699,12 +736,24 @@ export default function ExamSession() {
               {activeQuestion.type === 'isian-singkat' && (
                 <div className="w-full">
                   <ExamInput
+                    key={activeQuestion.id}
+                    inputRef={answerInputRef}
                     multiline={false}
                     value={answers[activeQuestion.id] || ''}
                     onChange={(val) => handleSelectOption(activeQuestion.id, val)}
                     placeholder="Tuliskan jawaban singkat..."
                     className="text-center"
                   />
+                  {arabicKeyboardToggle}
+                  {showArabicKb && (
+                    <ArabicKeyboard
+                      className="mt-2"
+                      inputRef={answerInputRef}
+                      multiline={false}
+                      value={answers[activeQuestion.id] || ''}
+                      onChange={(val) => handleSelectOption(activeQuestion.id, val)}
+                    />
+                  )}
                 </div>
               )}
 
@@ -712,10 +761,21 @@ export default function ExamSession() {
               {activeQuestion.type === 'essay' && (
                 <div className="w-full">
                   <ExamInput
+                    key={activeQuestion.id}
+                    inputRef={answerInputRef}
                     value={answers[activeQuestion.id] || ''}
                     onChange={(val) => handleSelectOption(activeQuestion.id, val)}
                     placeholder="Tuliskan jawaban lengkap kamu di sini..."
                   />
+                  {arabicKeyboardToggle}
+                  {showArabicKb && (
+                    <ArabicKeyboard
+                      className="mt-2"
+                      inputRef={answerInputRef}
+                      value={answers[activeQuestion.id] || ''}
+                      onChange={(val) => handleSelectOption(activeQuestion.id, val)}
+                    />
+                  )}
                 </div>
               )}
             </div>

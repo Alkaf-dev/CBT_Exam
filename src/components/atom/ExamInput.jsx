@@ -8,6 +8,7 @@ function ExamInput({
   multiline = true,
   rows = 3,
   className = '',
+  inputRef, // ref ke textarea/input (dipakai keyboard Arab di layar)
   ...rest // readOnly, disabled, dll → diteruskan ke input/textarea
 }) {
   const [isFocused, setIsFocused] = useState(false)
@@ -30,6 +31,9 @@ function ExamInput({
       )}
     >
       <InputTag
+        ref={inputRef}
+        // Arah teks mengikuti isinya: tulisan Arab otomatis kanan-ke-kiri
+        dir="auto"
         {...rest}
         {...controlledProps}
         {...(multiline ? { rows } : { type: 'text' })}
