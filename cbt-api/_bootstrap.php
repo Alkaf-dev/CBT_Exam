@@ -85,11 +85,28 @@ function db(): PDO
     }
 
     try {
-        $pdo = new PDO($dsn, $user, $pass, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
+        // Shared hosting membatasi jumlah koneksi MySQL per user (max_user_connections).
+        // Saat banyak santri submit bersamaan, koneksi bisa ditolak sesaat: coba ulang dengan jeda singkat.
+        $attempt = 0;
+        while (true) {
+            try {
+                $pdo = new PDO($dsn, $user, $pass, [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_EMULATE_PREPARES => false,
+                ]);
+                break;
+            } catch (PDOException $e) {
+                $code = (int) ($e->errorInfo[1] ?? 0);
+                $msg = $e->getMessage();
+                $transient = in_array($code, [1040, 1203, 2002, 2006, 2013], true)
+                    || str_contains($msg, '[1040]') || str_contains($msg, '[1203]') || str_contains($msg, '[2002]');
+                if (!$transient || ++$attempt >= 5) {
+                    throw $e;
+                }
+                usleep(random_int(200000, 600000) * $attempt);
+            }
+        }
         // Samakan zona waktu MySQL dengan PHP agar NOW() dan time() konsisten
         $pdo->exec("SET time_zone = '" . date('P') . "'");
         ensureSchema($pdo, $name);

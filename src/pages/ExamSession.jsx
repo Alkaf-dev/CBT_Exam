@@ -119,9 +119,8 @@ export default function ExamSession() {
     navigate('/', { replace: true })
   }
 
-  const syncSingleAnswerToServer = (q, optionValue, activeSessId) => {
-    if (isOffline) return Promise.reject(new Error('Offline simulation'))
-    if (!activeSessId || !q) return Promise.resolve()
+  // Ubah jawaban di layar (indeks opsi / teks) menjadi format yang disimpan server
+  const buildAnswerPayload = (q, optionValue) => {
     let selectedOptionIds = null
     let answerText = null
 
@@ -133,15 +132,15 @@ export default function ExamSession() {
     } else {
       answerText = String(optionValue ?? '')
     }
+    return { question_id: q.id, selected_option_ids: selectedOptionIds, answer_text: answerText }
+  }
 
+  const syncSingleAnswerToServer = (q, optionValue, activeSessId) => {
+    if (isOffline) return Promise.reject(new Error('Offline simulation'))
+    if (!activeSessId || !q) return Promise.resolve()
     return apiRequest('/sessions/save_answer.php', {
       method: 'POST',
-      body: {
-        session_id: activeSessId,
-        question_id: q.id,
-        selected_option_ids: selectedOptionIds,
-        answer_text: answerText,
-      },
+      body: { session_id: activeSessId, ...buildAnswerPayload(q, optionValue) },
     })
   }
 
@@ -495,15 +494,17 @@ export default function ExamSession() {
 
     isSubmittingRef.current = true
     try {
-      await Promise.allSettled(
-        Object.entries(answers).map(([qId, val]) => {
+      // Semua jawaban dikirim dalam SATU request bersama submit (bukan satu request per soal),
+      // agar submit serentak satu kelas tidak menghabiskan batas koneksi database hosting.
+      const finalAnswers = Object.entries(answers)
+        .map(([qId, val]) => {
           const q = questions.find((item) => String(item.id) === String(qId))
-          return q ? syncSingleAnswerToServer(q, val, sessionId) : Promise.resolve()
+          return q ? buildAnswerPayload(q, val) : null
         })
-      )
+        .filter(Boolean)
       await apiRequest('/sessions/submit.php', {
         method: 'POST',
-        body: { session_id: sessionId },
+        body: { session_id: sessionId, answers: finalAnswers },
       })
       clearLocalBackup()
       localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)

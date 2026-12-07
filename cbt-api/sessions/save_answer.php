@@ -8,6 +8,8 @@ require __DIR__ . '/_grade.php';
 method('POST');
 
 $user = requireAuth();
+// Lepas kunci file sesi PHP agar penyimpanan jawaban tidak saling antre
+session_write_close();
 
 $sessionId = (int) input('session_id', 0);
 $questionId = (int) input('question_id', 0);
@@ -36,38 +38,8 @@ if ($examRow && time() > sessionDeadline($session, $examRow) + 60) {
     fail('Waktu ujian sudah habis. Jawaban tidak dapat diubah lagi.', 403);
 }
 
-$chk = db()->prepare('SELECT id FROM questions WHERE id = ? AND exam_id = ? LIMIT 1');
-$chk->execute([$questionId, (int) $session['exam_id']]);
-if (!$chk->fetch()) {
+if (!saveAnswer(db(), $sessionId, (int) $session['exam_id'], $questionId, input('selected_option_ids', null), input('answer_text', null))) {
     fail('Soal tidak ditemukan.', 404);
-}
-
-$selected = input('selected_option_ids', null);
-$selectedJson = null;
-if (is_array($selected)) {
-    $selectedJson = json_encode(array_values(array_map('intval', $selected)), JSON_UNESCAPED_UNICODE);
-} elseif ($selected === '' || $selected === null) {
-    $selectedJson = null;
-} else {
-    $selectedJson = json_encode([(int) $selected], JSON_UNESCAPED_UNICODE);
-}
-
-$answerText = input('answer_text', null);
-$answerText = ($answerText === null || $answerText === '') ? null : (string) $answerText;
-
-$selectedIds = $selectedJson !== null ? (json_decode($selectedJson, true) ?: []) : [];
-$g = gradeQuestion(db(), $questionId, $selectedIds, $answerText);
-
-$existing = db()->prepare('SELECT id FROM exam_answers WHERE session_id = ? AND question_id = ? LIMIT 1');
-$existing->execute([$sessionId, $questionId]);
-$existingId = $existing->fetchColumn();
-
-if ($existingId !== false) {
-    db()->prepare('UPDATE exam_answers SET selected_option_ids = ?, answer_text = ?, poin_diperoleh = ?, is_correct = ?, updated_at = NOW() WHERE id = ?')
-        ->execute([$selectedJson, $answerText, $g['poin_diperoleh'], $g['is_correct'], (int) $existingId]);
-} else {
-    db()->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct) VALUES (?, ?, ?, ?, ?, ?)')
-        ->execute([$sessionId, $questionId, $selectedJson, $answerText, $g['poin_diperoleh'], $g['is_correct']]);
 }
 
 ok(null, 'Jawaban disimpan.');

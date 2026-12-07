@@ -51,6 +51,64 @@ function gradeQuestion(PDO $pdo, int $questionId, array $selectedOptionIds, ?str
     return ['is_correct' => null, 'poin_diperoleh' => 0.0, 'answered' => $answered];
 }
 
+/**
+ * Simpan (insert/update) satu jawaban beserta nilai otomatisnya. Soal harus milik ujian sesi ini.
+ * Mengembalikan false bila soal tidak ditemukan pada ujian tersebut.
+ */
+function saveAnswer(PDO $pdo, int $sessionId, int $examId, int $questionId, mixed $selected, mixed $answerText): bool
+{
+    $chk = $pdo->prepare('SELECT id FROM questions WHERE id = ? AND exam_id = ? LIMIT 1');
+    $chk->execute([$questionId, $examId]);
+    if (!$chk->fetch()) {
+        return false;
+    }
+
+    if (is_array($selected)) {
+        $selectedJson = json_encode(array_values(array_map('intval', $selected)), JSON_UNESCAPED_UNICODE);
+    } elseif ($selected === '' || $selected === null) {
+        $selectedJson = null;
+    } else {
+        $selectedJson = json_encode([(int) $selected], JSON_UNESCAPED_UNICODE);
+    }
+    $answerText = ($answerText === null || $answerText === '') ? null : (string) $answerText;
+
+    $selectedIds = $selectedJson !== null ? (json_decode($selectedJson, true) ?: []) : [];
+    $g = gradeQuestion($pdo, $questionId, $selectedIds, $answerText);
+
+    // Satu query atomik (unique key session_id + question_id) agar tidak bentrok dengan request lain
+    $pdo->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON DUPLICATE KEY UPDATE selected_option_ids = VALUES(selected_option_ids), answer_text = VALUES(answer_text),
+                       poin_diperoleh = VALUES(poin_diperoleh), is_correct = VALUES(is_correct), updated_at = NOW()')
+        ->execute([$sessionId, $questionId, $selectedJson, $answerText, $g['poin_diperoleh'], $g['is_correct']]);
+    return true;
+}
+
+/**
+ * Jalankan $fn di dalam transaksi; ulangi bila terjadi deadlock / lock wait timeout
+ * (bisa terjadi saat banyak santri submit bersamaan).
+ */
+function inTransactionWithRetry(PDO $pdo, callable $fn, int $maxAttempts = 3): mixed
+{
+    for ($attempt = 1; ; $attempt++) {
+        $pdo->beginTransaction();
+        try {
+            $result = $fn($pdo);
+            $pdo->commit();
+            return $result;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $code = $e instanceof PDOException ? (int) ($e->errorInfo[1] ?? 0) : 0;
+            if (!in_array($code, [1213, 1205], true) || $attempt >= $maxAttempts) {
+                throw $e;
+            }
+            usleep(random_int(100000, 400000) * $attempt);
+        }
+    }
+}
+
 function gradeSession(PDO $pdo, int $sessionId): array
 {
     $sess = $pdo->prepare('SELECT * FROM exam_sessions WHERE id = ? LIMIT 1');
@@ -87,7 +145,8 @@ function gradeSession(PDO $pdo, int $sessionId): array
 
     $updAns = $pdo->prepare('UPDATE exam_answers SET poin_diperoleh = ?, is_correct = ? WHERE id = ?');
     $upsertAns = $pdo->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct)
-                                VALUES (?, ?, NULL, NULL, ?, ?)');
+                                VALUES (?, ?, NULL, NULL, ?, ?)
+                                ON DUPLICATE KEY UPDATE id = id');
 
     foreach ($questionList as $q) {
         $qid = (int) $q['id'];
