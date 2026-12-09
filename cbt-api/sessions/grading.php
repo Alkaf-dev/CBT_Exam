@@ -89,6 +89,8 @@ if ($httpMethod === 'GET') {
             'judul' => $examRow['judul'],
             'mapel' => $examRow['mapel'],
             'tipe' => $examRow['tipe'],
+            // Mapel IT: ada nilai praktek (diisi di halaman koreksi)
+            'praktek' => examHasPraktek(db(), (int) $examRow['id']),
         ],
         'soal' => $out,
     ]);
