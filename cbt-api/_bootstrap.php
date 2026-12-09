@@ -631,7 +631,7 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /**
  * Status ketuntasan: persentase poin yang diperoleh dibandingkan KKM (skala 0-100).
@@ -704,6 +704,13 @@ function ensureSchema(PDO $pdo, string $dbName): void
         // v5: tambahan waktu per sesi (diberikan pengawas dari halaman Pantau Ujian)
         if (!$hasColumn('exam_sessions', 'extra_seconds')) {
             $pdo->exec('ALTER TABLE exam_sessions ADD COLUMN extra_seconds INT UNSIGNED NOT NULL DEFAULT 0 AFTER remaining_seconds');
+        }
+        // v6: nilai praktek (mapel IT) — poin maksimal per ujian & poin praktek per santri
+        if (!$hasColumn('exams', 'poin_praktek_maks')) {
+            $pdo->exec('ALTER TABLE exams ADD COLUMN poin_praktek_maks DECIMAL(6,2) NOT NULL DEFAULT 0.00 AFTER kkm');
+        }
+        if (!$hasColumn('exam_results', 'poin_praktek')) {
+            $pdo->exec('ALTER TABLE exam_results ADD COLUMN poin_praktek DECIMAL(6,2) NULL DEFAULT NULL AFTER max_poin');
         }
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {

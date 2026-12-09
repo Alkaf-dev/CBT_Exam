@@ -95,6 +95,7 @@ if ($method === 'GET') {
             'jam_mulai' => $e['jam_mulai'],
             'jam_selesai' => $e['jam_selesai'],
             'kkm' => (float) $e['kkm'],
+            'poin_praktek_maks' => (float) ($e['poin_praktek_maks'] ?? 0),
             'acak_soal' => (int) $e['acak_soal'],
             'acak_opsi' => (int) $e['acak_opsi'],
             'status' => $e['status'],

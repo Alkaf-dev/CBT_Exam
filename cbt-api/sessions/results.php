@@ -14,7 +14,11 @@ function resultListSql(string $where): string
                    sem.name AS semester,
                    st.nis, st.nisn, st.class_id, c.name AS kelas,
                    u.id AS user_id, u.nama_lengkap AS nama_santri, u.nama_panggilan, u.username, u.email AS email_santri, u.avatar,
-                   sess.started_at, sess.submitted_at, sess.status AS session_status
+                   sess.started_at, sess.submitted_at, sess.status AS session_status,
+                   COALESCE((SELECT SUM(a.poin_diperoleh) FROM exam_answers a JOIN questions q ON q.id = a.question_id
+                              WHERE a.session_id = r.session_id AND q.tipe IN ('pg','pg-kompleks')), 0) AS poin_pilgan,
+                   COALESCE((SELECT SUM(a.poin_diperoleh) FROM exam_answers a JOIN questions q ON q.id = a.question_id
+                              WHERE a.session_id = r.session_id AND q.tipe IN ('esai','isian')), 0) AS poin_essai
             FROM exam_results r
             JOIN exams e ON e.id = r.exam_id
             LEFT JOIN subjects s ON s.id = e.subject_id
@@ -50,6 +54,10 @@ function mapResultRow(array $r): array
         'kode' => $r['kode'],
         'semester' => $r['semester'],
         'total_poin' => (float) $r['total_poin'],
+        // Rincian nilai: Pilgan (PG & PG kompleks) + Essai (esai & isian) + Praktek (mapel IT)
+        'poin_pilgan' => (float) ($r['poin_pilgan'] ?? 0),
+        'poin_essai' => (float) ($r['poin_essai'] ?? 0),
+        'poin_praktek' => isset($r['poin_praktek']) ? (float) $r['poin_praktek'] : null,
         'max_poin' => (float) $r['max_poin'],
         'nilai' => (float) $r['nilai'],
         'kkm' => (float) $r['kkm'],

@@ -8,6 +8,7 @@
   import { useCBTStore } from '../../data/store/useCBTStore'
   import { apiRequest } from '../../api/client'
   import { isStaffRole } from '../../data/roles'
+  import PraktekPanel from './PraktekPanel'
   
   const questionTypes = ['Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Isian Singkat', 'Isian Paragraf']
   const tabs = ['pertanyaan', 'jawaban', 'setelan']
@@ -221,6 +222,8 @@
     const [selectedSessionId, setSelectedSessionId] = useState('')
     const [reviewQuestions, setReviewQuestions] = useState([])
     const [reviewFilter, setReviewFilter] = useState('essay')
+    // Mapel IT: nilai = Pilgan + Essai + Praktek (input praktek di tab Jawaban)
+    const [isPraktek, setIsPraktek] = useState(false)
   
     const [settings, setSettings] = useState({
       subject_id: '',
@@ -252,6 +255,7 @@
   
       const found = (resExams.data || []).find((e) => String(e.id) === String(examId))
       if (found) {
+        setIsPraktek(String(found.kode || '').trim().toUpperCase() === 'IT')
         const firstClassName = (found.kelas || '').split(',')[0].trim()
         const matchedClass = allClasses.find((c) => c.name === firstClassName)
   
@@ -769,11 +773,14 @@
               >
                 <SegmentedOption className="whitespace-nowrap px-4" value="pg">Pilihan Ganda</SegmentedOption>
                 <SegmentedOption className="whitespace-nowrap px-4" value="essay">Essay</SegmentedOption>
+                {isPraktek && <SegmentedOption className="whitespace-nowrap px-4" value="praktek">Praktek</SegmentedOption>}
               </SegmentedControl>
             </div>
   
             {/* Baris 3: Daftar Seluruh Soal Terfilter (Scrollable ke Bawah) */}
-            {participants.length === 0 ? (
+            {isPraktek && reviewFilter === 'praktek' ? (
+              <PraktekPanel examId={examId} />
+            ) : participants.length === 0 ? (
               <p className="rounded-2xl bg-primary py-10 text-center text-sm text-th-grey">
                 Belum ada santri yang mengumpulkan ujian ini.
               </p>

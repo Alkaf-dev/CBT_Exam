@@ -109,6 +109,35 @@ function inTransactionWithRetry(PDO $pdo, callable $fn, int $maxAttempts = 3): m
     }
 }
 
+/** Kode mapel yang memakai nilai praktek (dijumlahkan dengan poin Pilgan & Essai). */
+const PRAKTEK_SUBJECT_CODES = ['IT'];
+
+/** Apakah ujian ini memakai nilai praktek (mapel IT)? */
+function examHasPraktek(PDO $pdo, int $examId): bool
+{
+    $stmt = $pdo->prepare('SELECT UPPER(TRIM(s.kode)) FROM exams e JOIN subjects s ON s.id = e.subject_id WHERE e.id = ? LIMIT 1');
+    $stmt->execute([$examId]);
+    return in_array((string) $stmt->fetchColumn(), PRAKTEK_SUBJECT_CODES, true);
+}
+
+/**
+ * Poin praktek santri & poin maksimal praktek ujian: [diperoleh, maksimal].
+ * [0, 0] bila ujian bukan mapel praktek.
+ */
+function praktekPoin(PDO $pdo, int $sessionId, int $examId): array
+{
+    if (!examHasPraktek($pdo, $examId)) {
+        return [0.0, 0.0];
+    }
+    $mx = $pdo->prepare('SELECT poin_praktek_maks FROM exams WHERE id = ? LIMIT 1');
+    $mx->execute([$examId]);
+    $max = (float) ($mx->fetchColumn() ?: 0);
+    $pr = $pdo->prepare('SELECT poin_praktek FROM exam_results WHERE session_id = ? LIMIT 1');
+    $pr->execute([$sessionId]);
+    $poin = (float) ($pr->fetchColumn() ?: 0);
+    return [min($poin, $max), $max];
+}
+
 function gradeSession(PDO $pdo, int $sessionId): array
 {
     $sess = $pdo->prepare('SELECT * FROM exam_sessions WHERE id = ? LIMIT 1');
@@ -182,6 +211,10 @@ function gradeSession(PDO $pdo, int $sessionId): array
     }
 
     $kkm = (float) ($examRow['kkm'] ?? 75);
+    // Mapel praktek (IT): nilai = poin Pilgan + poin Essai + poin Praktek
+    [$praktek, $maxPraktek] = praktekPoin($pdo, $sessionId, $examId);
+    $totalPoin += $praktek;
+    $maxPoin += $maxPraktek;
     // Nilai = jumlah poin yang diperoleh (poin per soal ditetapkan guru), bukan persentase jumlah soal.
     // Ketuntasan tetap dibandingkan dengan KKM (skala 0-100) memakai persentase poin.
     $nilai = round($totalPoin, 2);
@@ -243,6 +276,10 @@ function recomputeResult(PDO $pdo, int $sessionId, bool $markGraded = true): voi
     $exam = $pdo->prepare('SELECT kkm FROM exams WHERE id = ? LIMIT 1');
     $exam->execute([$examId]);
     $kkm = (float) ($exam->fetchColumn() ?: 75);
+    // Mapel praktek (IT): nilai = poin Pilgan + poin Essai + poin Praktek
+    [$praktek, $maxPraktek] = praktekPoin($pdo, $sessionId, $examId);
+    $totalPoin += $praktek;
+    $maxPoin += $maxPraktek;
     // Nilai = jumlah poin yang diperoleh; ketuntasan memakai persentase poin terhadap KKM
     $nilai = round($totalPoin, 2);
     $status = nilaiStatus($totalPoin, $maxPoin, $kkm);

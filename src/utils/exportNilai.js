@@ -30,6 +30,8 @@ export async function exportNilaiUjian(exam) {
     byKelas.get(k).push(s)
   })
 
+  // Mapel IT: nilai = Pilgan + Essai + Praktek
+  const adaPraktek = String(exam.kode || '').trim().toUpperCase() === 'IT'
   const wb = XLSX.utils.book_new()
   byKelas.forEach((list, kelas) => {
     const rows = list.map((s, i) => {
@@ -40,6 +42,9 @@ export async function exportNilaiUjian(exam) {
         NIS: s.nis || '',
         Kelas: s.kelas || '',
         Status: r ? (r.session_status === 'submitted' ? 'Selesai (koreksi belum lengkap)' : 'Selesai') : STATUS_LABEL[s.status] || s.status,
+        Pilgan: r ? Number(r.poin_pilgan) : '',
+        Essai: r ? Number(r.poin_essai) : '',
+        ...(adaPraktek ? { Praktek: r && r.poin_praktek !== null ? Number(r.poin_praktek) : '' } : {}),
         Nilai: r ? Number(r.nilai) : '',
         'Poin Maksimal': r ? Number(r.max_poin) : '',
         Benar: r ? r.jumlah_benar : '',
@@ -57,7 +62,7 @@ export async function exportNilaiUjian(exam) {
       rows.push({ 'Nama Lengkap': 'Mengikuti', Nilai: `${nilai.length} dari ${list.length} santri` })
     }
     const ws = XLSX.utils.json_to_sheet(rows)
-    ws['!cols'] = [{ wch: 5 }, { wch: 32 }, { wch: 14 }, { wch: 8 }, { wch: 28 }, { wch: 10 }, { wch: 13 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 11 }]
+    ws['!cols'] = [{ wch: 5 }, { wch: 32 }, { wch: 14 }, { wch: 8 }, { wch: 28 }, { wch: 8 }, { wch: 8 }, ...(adaPraktek ? [{ wch: 8 }] : []), { wch: 10 }, { wch: 13 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 11 }]
     XLSX.utils.book_append_sheet(wb, ws, `Kelas ${kelas}`.slice(0, 31))
   })
   if (byKelas.size === 0) {

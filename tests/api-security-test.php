@@ -200,6 +200,7 @@ try {
     $susp = $pdo->query("SELECT status FROM users WHERE id = $santriUser")->fetchColumn();
     check('Keluar layar penuh sesudah submit tidak men-suspend akun', $st === 200 && $susp !== 'suspended', "status $st, user $susp");
 
+
     echo PHP_EOL . "Data pengguna" . PHP_EOL;
     [$st] = http('GET', "$base/users/manage.php", null, $s);
     check('Santri tidak bisa melihat daftar user', $st === 403, "status $st");
@@ -444,6 +445,45 @@ try {
     $pdo->prepare('DELETE FROM teacher_subjects WHERE teacher_id = ? AND subject_id = ?')->execute([$guruTeacherId, $subjectId]);
     [$st] = http('GET', "$base/exams/questions.php?exam_id=$examOpen", null, $g);
     check('Tanpa mapel yang diampu, akses guru ke ujian itu dicabut lagi', $st === 403, "status $st");
+
+    echo PHP_EOL . "Nilai praktek (mapel IT)" . PHP_EOL;
+    [$st] = http('GET', "$base/sessions/praktek.php?exam_id=$examOpen", null, $a);
+    check('Nilai praktek ditolak untuk mapel selain IT', $st === 400, "status $st");
+    $itSubject = (int) $pdo->query("SELECT id FROM subjects WHERE UPPER(TRIM(kode)) = 'IT' LIMIT 1")->fetchColumn();
+    if ($itSubject === 0) {
+        $pdo->exec("INSERT INTO subjects (kode, name) VALUES ('IT', 'IT')");
+        $itSubject = (int) $pdo->lastInsertId();
+        $created['subjects'][] = $itSubject;
+    }
+    $pdo->prepare('INSERT INTO exams (subject_id, semester_id, created_by, judul, durasi, tanggal, jam_mulai, jam_selesai, status) VALUES (?, ?, ?, ?, 60, CURDATE(), ?, ?, ?)')
+        ->execute([$itSubject, $semesterId, $adminUser, "Ujian IT $tag", date('H:i:s', strtotime('-30 minutes')), date('H:i:s', strtotime('+90 minutes')), 'aktif']);
+    $examIt = (int) $pdo->lastInsertId();
+    $created['exams'][] = $examIt;
+    $pdo->prepare('INSERT INTO exam_classes (exam_id, class_id) VALUES (?, ?)')->execute([$examIt, $classA]);
+    $pdo->prepare("INSERT INTO questions (exam_id, tipe, pertanyaan, poin, urutan) VALUES (?, 'pg', 'IT?', 10, 1)")->execute([$examIt]);
+    $qIt = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO question_options (question_id, teks_opsi, is_correct, urutan) VALUES (?, ?, 1, 1)')->execute([$qIt, 'Ya']);
+    $optIt = (int) $pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO questions (exam_id, tipe, pertanyaan, kunci_text, poin, urutan) VALUES (?, 'isian', 'Singkatan?', 'cpu', 20, 2)")->execute([$examIt]);
+    $qIt2 = (int) $pdo->lastInsertId();
+    [, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examIt], $s);
+    $sessIt = (int) ($res['data']['session_id'] ?? 0);
+    [$st] = http('POST', "$base/sessions/submit.php", ['session_id' => $sessIt, 'answers' => [
+        ['question_id' => $qIt, 'selected_option_ids' => [$optIt]],
+        ['question_id' => $qIt2, 'answer_text' => 'CPU'],
+    ]], $s);
+    check('Santri submit ujian IT (Pilgan 10 + Essai 20)', $st === 200 && $sessIt > 0, "status $st");
+    [$st] = http('PUT', "$base/sessions/praktek.php", ['exam_id' => $examIt, 'poin_praktek_maks' => 50, 'nilai' => [['session_id' => $sessIt, 'poin_praktek' => 60]]], $a);
+    check('Nilai praktek melebihi poin maksimal ditolak', $st === 422, "status $st");
+    [$st, $res] = http('PUT', "$base/sessions/praktek.php", ['exam_id' => $examIt, 'poin_praktek_maks' => 50, 'nilai' => [['session_id' => $sessIt, 'poin_praktek' => 45]]], $a);
+    $rIt = $pdo->query("SELECT nilai, max_poin, poin_praktek, status FROM exam_results WHERE session_id = $sessIt")->fetch();
+    check('Nilai akhir = Pilgan + Essai + Praktek (10 + 20 + 45 = 75 dari 80)', $st === 200 && (float) $rIt['nilai'] === 75.0 && (float) $rIt['max_poin'] === 80.0 && (float) $rIt['poin_praktek'] === 45.0, 'nilai ' . json_encode($rIt));
+    $row = array_values(array_filter($res['data']['peserta'] ?? [], fn ($p) => (int) $p['session_id'] === $sessIt))[0] ?? [];
+    check('Rincian nilai per bagian tersedia', (float) ($row['poin_pilgan'] ?? -1) === 10.0 && (float) ($row['poin_essai'] ?? -1) === 20.0, json_encode($row));
+    [$st] = http('GET', "$base/sessions/praktek.php?exam_id=$examIt", null, $g);
+    check('Guru tanpa akses tidak bisa melihat/mengisi nilai praktek', $st === 403, "status $st");
+    [$st] = http('PUT', "$base/sessions/praktek.php", ['exam_id' => $examIt, 'nilai' => [['session_id' => $sessIt, 'poin_praktek' => 1]]], $s);
+    check('Santri tidak bisa mengisi nilai praktek', $st === 403, "status $st");
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);
     [$st2] = http('GET', "$base/exams/questions.php?exam_id=$guruExam", null, $g);
     check('Guru bisa mengubah ujian & soal miliknya', $st === 200 && $st2 === 200, "status $st / $st2");
