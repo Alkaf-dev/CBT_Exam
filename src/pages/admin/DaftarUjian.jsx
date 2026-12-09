@@ -605,10 +605,17 @@ function ResetExamDialog({ exam, canActivate, onClose, onDone }) {
             </p>
           </header>
           <div className="flex flex-col gap-4 p-6">
-            <p className="rounded-lg bg-th-rose/20 px-3 py-2 text-sm text-ink">
-              Jawaban, nilai, dan catatan pelanggaran santri yang dipilih <b>dihapus permanen</b>. Mereka bisa mengerjakan ujian ini lagi dari awal.
-              Soal tidak ikut terhapus.
-            </p>
+            {peserta && peserta.length === 0 ? (
+              <p className="rounded-lg bg-page px-3 py-2 text-sm text-ink">
+                Belum ada santri yang mengerjakan ujian ini, jadi tidak ada jawaban atau nilai yang dihapus.
+                Lanjutkan reset untuk membuka pengaturan <b>jadwal</b> dan mengaktifkan ujian ini kembali. Soal tidak ikut terhapus.
+              </p>
+            ) : (
+              <p className="rounded-lg bg-th-rose/20 px-3 py-2 text-sm text-ink">
+                Jawaban, nilai, dan catatan pelanggaran santri yang dipilih <b>dihapus permanen</b>. Mereka bisa mengerjakan ujian ini lagi dari awal.
+                Soal tidak ikut terhapus.
+              </p>
+            )}
             <fieldset className="flex flex-col gap-2 text-sm">
               <legend className="mb-2 text-th-grey">Yang direset</legend>
               <label className="flex cursor-pointer items-center gap-2">
@@ -896,7 +903,7 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
         >
           <i className="fi fi-rr-copy-alt" aria-hidden="true" />
         </button>
-        {onReset && (Number(exam.jumlah_peserta) > 0 ? (
+        {onReset && (stage !== 'draft' ? (
           <button
             type="button"
             onClick={() => onReset(exam)}
