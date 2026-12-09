@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../_bootstrap.php';
+require __DIR__ . '/../sessions/_grade.php';
 
 $user = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -139,6 +140,63 @@ if ($method === 'POST' && input('action') === 'restore') {
     }
     auditLog('exam_restore', 'Memulihkan ujian #' . $id, 'exam', $id);
     ok(['id' => $id], 'Ujian dipulihkan.');
+}
+
+if ($method === 'POST' && input('action') === 'reset') {
+    // Reset ujian: hapus sesi, jawaban, nilai & pelanggaran (semua santri atau santri tertentu)
+    // sehingga ujian bisa dikerjakan ulang dari awal. Khusus pengelola.
+    requireAdmin();
+    if (!isManager($user)) {
+        fail('Hanya Super Admin/Admin yang dapat mereset ujian.', 403);
+    }
+    $id = (int) input('id', 0);
+    $ex = db()->prepare('SELECT id, judul FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $ex->execute([$id]);
+    $exam = $ex->fetch();
+    if (!$exam) {
+        fail('Ujian tidak ditemukan.', 404);
+    }
+    $studentIds = input('student_ids');
+    $partial = is_array($studentIds);
+    $studentIds = $partial ? array_values(array_unique(array_filter(array_map('intval', $studentIds)))) : [];
+    if ($partial && !$studentIds) {
+        fail('Pilih minimal satu santri.');
+    }
+    $stFilter = $partial ? ' AND student_id IN (' . implode(',', $studentIds) . ')' : '';
+
+    $aktifkan = 0;
+    try {
+        $dihapus = inTransactionWithRetry(db(), function (PDO $pdo) use ($id, $stFilter, $user, &$aktifkan) {
+            // Akun yang tersuspend karena pelanggaran di ujian ini diaktifkan kembali
+            $sus = $pdo->query("SELECT DISTINCT u.id FROM exam_violations v JOIN students st ON st.id = v.student_id
+                                JOIN users u ON u.id = st.user_id
+                                WHERE v.exam_id = $id AND u.status = 'suspended'" . str_replace('student_id', 'v.student_id', $stFilter))
+                ->fetchAll(PDO::FETCH_COLUMN);
+            $act = $pdo->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ?");
+            foreach ($sus as $uid) {
+                if (canManageUser($user, (int) $uid)) {
+                    $act->execute([(int) $uid]);
+                    $aktifkan++;
+                }
+            }
+            $sids = array_map('intval', $pdo->query("SELECT id FROM exam_sessions WHERE exam_id = $id$stFilter")->fetchAll(PDO::FETCH_COLUMN));
+            if ($sids) {
+                $in = implode(',', $sids);
+                $pdo->exec("DELETE FROM exam_results WHERE session_id IN ($in)");
+                $pdo->exec("DELETE FROM exam_answers WHERE session_id IN ($in)");
+                $pdo->exec("DELETE FROM exam_sessions WHERE id IN ($in)");
+            }
+            $pdo->exec("DELETE FROM exam_results WHERE exam_id = $id$stFilter");
+            $pdo->exec("DELETE FROM exam_violations WHERE exam_id = $id$stFilter");
+            return count($sids);
+        });
+    } catch (Throwable $e) {
+        error_log('CBT reset error (exam ' . $id . '): ' . $e->getMessage());
+        fail('Gagal mereset ujian.', 500);
+    }
+
+    auditLog('exam_reset', 'Mereset ujian #' . $id . ' (' . ($partial ? count($studentIds) . ' santri' : 'semua santri') . ', ' . $dihapus . ' sesi dihapus)', 'exam', $id);
+    ok(['sesi_dihapus' => $dihapus, 'santri_diaktifkan' => $aktifkan], 'Ujian direset.');
 }
 
 if ($method === 'POST' && input('action') === 'duplicate') {

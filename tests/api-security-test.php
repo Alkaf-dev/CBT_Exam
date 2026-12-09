@@ -494,6 +494,28 @@ try {
     check('Guru tanpa akses tidak bisa melihat/mengisi nilai praktek', $st === 403, "status $st");
     [$st] = http('PUT', "$base/sessions/praktek.php", ['exam_id' => $examIt, 'nilai' => [['session_id' => $sessIt, 'poin_praktek' => 1]]], $s);
     check('Santri tidak bisa mengisi nilai praktek', $st === 403, "status $st");
+
+    echo PHP_EOL . "Reset ujian" . PHP_EOL;
+    $pdo->prepare("INSERT INTO exam_violations (exam_id, student_id, violation_type, description) VALUES (?, ?, 'TAB_SWITCH', 'uji reset')")->execute([$examIt, $studentId]);
+    $pdo->exec("UPDATE users SET status = 'suspended' WHERE id = $santriUser");
+    [$st] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt], $g);
+    check('Guru tidak bisa mereset ujian', $st === 403, "status $st");
+    [$st] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt], $s);
+    check('Santri tidak bisa mereset ujian', $st === 403, "status $st");
+    [$st] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt, 'student_ids' => []], $a);
+    check('Reset sebagian tanpa santri dipilih ditolak', $st === 400 || $st === 422, "status $st");
+    [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt, 'student_ids' => [$studentId]], $a);
+    $sisa = (int) $pdo->query("SELECT (SELECT COUNT(*) FROM exam_sessions WHERE exam_id = $examIt) + (SELECT COUNT(*) FROM exam_results WHERE exam_id = $examIt)
+                               + (SELECT COUNT(*) FROM exam_violations WHERE exam_id = $examIt) + (SELECT COUNT(*) FROM exam_answers WHERE session_id = $sessIt)")->fetchColumn();
+    $userStatus = (string) $pdo->query("SELECT status FROM users WHERE id = $santriUser")->fetchColumn();
+    check('Reset menghapus sesi, jawaban, nilai & pelanggaran santri', $st === 200 && $sisa === 0 && ($res['data']['sesi_dihapus'] ?? 0) === 1, "status $st, sisa $sisa");
+    check('Reset mengaktifkan kembali akun yang tersuspend di ujian itu', $userStatus === 'active' && ($res['data']['santri_diaktifkan'] ?? 0) === 1, $userStatus);
+    $s = [];
+    http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_santri", 'password' => $pw], $s);
+    [$st, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examIt], $s);
+    check('Santri bisa mengerjakan lagi setelah reset', $st === 200 && (int) ($res['data']['session_id'] ?? 0) > 0, "status $st");
+    [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt], $a);
+    check('Reset semua santri', $st === 200 && (int) $pdo->query("SELECT COUNT(*) FROM exam_sessions WHERE exam_id = $examIt")->fetchColumn() === 0, "status $st");
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);
     [$st2] = http('GET', "$base/exams/questions.php?exam_id=$guruExam", null, $g);
     check('Guru bisa mengubah ujian & soal miliknya', $st === 200 && $st2 === 200, "status $st / $st2");

@@ -547,6 +547,122 @@ function DuplicateExamDialog({ exam, classes, onClose, onDone }) {
   )
 }
 
+// Reset ujian: hapus sesi, jawaban, nilai & pelanggaran (semua santri atau santri tertentu),
+// mis. setelah uji coba memakai akun santri. Setelah reset, ujian bisa dikerjakan ulang.
+function ResetExamDialog({ exam, canActivate, onClose, onDone }) {
+  const [peserta, setPeserta] = useState(null)
+  const [mode, setMode] = useState('semua') // 'semua' | 'pilih'
+  const [picked, setPicked] = useState([])
+  const [confirmText, setConfirmText] = useState('')
+  const [openJadwal, setOpenJadwal] = useState(canActivate)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    apiRequest(`/exams/monitor.php?exam_id=${exam.id}`)
+      .then((res) => setPeserta((res.data?.santri || []).filter((r) => r.session_status || r.pelanggaran > 0)))
+      .catch((err) => { setPeserta([]); setError(err.message || 'Gagal memuat peserta.') })
+  }, [exam.id])
+
+  const togglePick = (id) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+  const ready = confirmText.trim().toUpperCase() === 'RESET' && (mode === 'semua' || picked.length > 0)
+
+  const handleSave = async (event) => {
+    event.preventDefault()
+    if (!ready) return
+    setSaving(true)
+    setError('')
+    try {
+      const res = await apiRequest('/exams/manage.php', {
+        method: 'POST',
+        body: { action: 'reset', id: exam.id, ...(mode === 'pilih' ? { student_ids: picked } : {}) },
+      })
+      const n = res.data?.sesi_dihapus ?? 0
+      const akt = res.data?.santri_diaktifkan ?? 0
+      onDone(
+        `Ujian ${exam.mapel || exam.judul} direset: ${n} pengerjaan santri dihapus${akt > 0 ? `, ${akt} akun santri diaktifkan kembali` : ''}.`,
+        openJadwal,
+      )
+    } catch (err) {
+      setError(err.message || 'Gagal mereset ujian.')
+      setSaving(false)
+    }
+  }
+
+  const statusLabel = { mengerjakan: 'Mengerjakan', selesai: 'Selesai', tersuspend: 'Tersuspend', belum_mulai: 'Ada pelanggaran' }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-sm"
+      onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}
+    >
+      <CardUni role="dialog" aria-modal="true" aria-labelledby="reset-title" className="h-max max-h-[90vh] w-full max-w-lg overflow-y-auto p-0 shadow-xl">
+        <form onSubmit={handleSave}>
+          <header className="border-b border-line px-6 py-4">
+            <h2 id="reset-title" className="text-lg font-medium">Reset Ujian</h2>
+            <p className="text-sm text-th-grey">
+              {exam.mapel || exam.judul}{exam.kelas ? ` · Kelas ${exam.kelas}` : ''} · {exam.tipe}
+            </p>
+          </header>
+          <div className="flex flex-col gap-4 p-6">
+            <p className="rounded-lg bg-th-rose/20 px-3 py-2 text-sm text-ink">
+              Jawaban, nilai, dan catatan pelanggaran santri yang dipilih <b>dihapus permanen</b>. Mereka bisa mengerjakan ujian ini lagi dari awal.
+              Soal tidak ikut terhapus.
+            </p>
+            <fieldset className="flex flex-col gap-2 text-sm">
+              <legend className="mb-2 text-th-grey">Yang direset</legend>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="radio" name="reset-mode" checked={mode === 'semua'} onChange={() => setMode('semua')} />
+                Semua santri {peserta && `(${peserta.length} peserta)`}
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="radio" name="reset-mode" checked={mode === 'pilih'} onChange={() => setMode('pilih')} />
+                Pilih santri tertentu (mis. akun yang dipakai uji coba)
+              </label>
+            </fieldset>
+            {mode === 'pilih' && (
+              peserta === null ? (
+                <p className="text-sm text-th-grey">Memuat peserta...</p>
+              ) : peserta.length === 0 ? (
+                <p className="text-sm text-th-grey">Belum ada santri yang mengerjakan ujian ini.</p>
+              ) : (
+                <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto rounded-xl border border-line p-2" aria-label="Pilih santri">
+                  {peserta.map((r) => (
+                    <li key={r.student_id}>
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-page">
+                        <input type="checkbox" checked={picked.includes(r.student_id)} onChange={() => togglePick(r.student_id)} />
+                        <span className="flex-1">{r.nama}<span className="ml-2 text-xs text-th-grey">{r.kelas && `Kelas ${r.kelas}`}</span></span>
+                        <span className="text-xs text-th-grey">{statusLabel[r.status] || ''}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )
+            )}
+            {canActivate && (
+              <label className="flex cursor-pointer items-start gap-2 text-sm text-th-grey">
+                <input type="checkbox" checked={openJadwal} onChange={(e) => setOpenJadwal(e.target.checked)} className="mt-0.5" />
+                <span>Setelah reset, buka pengaturan jadwal untuk mengaktifkan ujian kembali</span>
+              </label>
+            )}
+            <label className="flex flex-col gap-2 text-sm text-th-grey">
+              <span>Ketik <b className="text-ink">RESET</b> untuk konfirmasi</span>
+              <input aria-label="Ketik RESET untuk konfirmasi" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" className={inputClassName} />
+            </label>
+            {error && <p role="alert" className="text-sm text-th-rose-darker">{error}</p>}
+          </div>
+          <footer className="flex gap-2 border-t border-line px-6 py-4">
+            <ButtonUni type="button" onClick={onClose} disabled={saving} className="flex-1 border border-line bg-transparent text-th-grey">Batal</ButtonUni>
+            <ButtonUni type="submit" disabled={saving || !ready} className="flex-[2] bg-th-rose text-th-rose-darker disabled:opacity-50">
+              {saving ? 'Mereset...' : mode === 'pilih' ? `Reset ${picked.length} santri` : 'Reset semua'}
+            </ButtonUni>
+          </footer>
+        </form>
+      </CardUni>
+    </div>
+  )
+}
+
 // Ganti guru pengampu (pemilik) ujian. Bisa sekaligus untuk semua ujian mapel yang sama
 // (berguna untuk ujian hasil impor admin yang belum punya guru).
 function AssignTeacherDialog({ exam, exams, teachers, onClose, onDone }) {
@@ -678,7 +794,7 @@ function ExamStepper({ exam }) {
   )
 }
 
-function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete, onKoreksi, onDuplicate, onExport, onAssignTeacher }) {
+function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDelete, onKoreksi, onDuplicate, onExport, onAssignTeacher, onReset }) {
   const stage = stageOf(exam)
   const adaSoal = Number(exam.jumlah_soal) > 0
   const terjadwal = stage === 'berlangsung' && Number(exam.detik_menuju_mulai) > 0
@@ -780,6 +896,17 @@ function AdminExamRow({ exam, canActivate, onOpen, onActivate, onMonitor, onDele
         >
           <i className="fi fi-rr-copy-alt" aria-hidden="true" />
         </button>
+        {onReset && (Number(exam.jumlah_peserta) > 0 ? (
+          <button
+            type="button"
+            onClick={() => onReset(exam)}
+            aria-label={`Reset ujian ${exam.mapel || exam.judul}`}
+            title="Reset ujian (hapus jawaban & nilai santri)"
+            className={iconClass}
+          >
+            <i className="fi fi-rr-rotate-left" aria-hidden="true" />
+          </button>
+        ) : <span aria-hidden="true" className="hidden size-10 md:block" />)}
         {onDelete && (
           <button
             type="button"
@@ -818,6 +945,7 @@ function DaftarUjian() {
   const [undoExam, setUndoExam] = useState(null) // ujian yang baru dihapus (bisa diurungkan)
   const [duplicateTarget, setDuplicateTarget] = useState(null)
   const [assignTarget, setAssignTarget] = useState(null)
+  const [resetTarget, setResetTarget] = useState(null)
   const [deletedExams, setDeletedExams] = useState(null) // null = belum dibuka
   const [showAllExams, setShowAllExams] = useState(false)
   const [exams, setExams] = useState([])
@@ -1059,6 +1187,7 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
                       onDuplicate={setDuplicateTarget}
                       onExport={exportExam}
                       onAssignTeacher={isSuperAdmin ? setAssignTarget : undefined}
+                      onReset={isSuperAdmin ? setResetTarget : undefined}
                     />
                   </li>
                 ))}
@@ -1130,6 +1259,22 @@ Ujian ini sudah dikerjakan ${peserta} santri. Jawaban dan nilainya tidak akan ta
             setUndoExam(null)
             setNotice(message)
             loadData()
+          }}
+        />
+      )}
+
+      {resetTarget && (
+        <ResetExamDialog
+          exam={resetTarget}
+          canActivate={canActivate}
+          onClose={() => setResetTarget(null)}
+          onDone={async (message, openJadwal) => {
+            const target = resetTarget
+            setResetTarget(null)
+            setUndoExam(null)
+            setNotice(message)
+            await loadData()
+            if (openJadwal) setActivationTarget(target)
           }}
         />
       )}
