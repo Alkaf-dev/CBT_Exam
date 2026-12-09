@@ -13,6 +13,22 @@ const STATUS = {
 }
 const ORDER = ['tersuspend', 'mengerjakan', 'belum_mulai', 'selesai']
 
+// Status ujian (bukan santri) untuk kartu ujian di bagian atas
+const UJIAN_STATUS = {
+  belum_mulai: { label: 'Belum mulai', cls: 'border-line bg-page text-th-grey' },
+  berlangsung: { label: 'Berlangsung', cls: 'border-th-blue-dark bg-th-blue/40 text-th-blue-darker' },
+  berakhir: { label: 'Berakhir', cls: 'border-th-green-dark bg-th-green/30 text-ink' },
+}
+const compareJadwal = (a, b) =>
+  String(a.tanggal || '').localeCompare(String(b.tanggal || '')) || String(a.jam_mulai || '').localeCompare(String(b.jam_mulai || ''))
+// "2026-12-10" -> "Kamis, 10 Des 2026"
+const formatTanggal = (tgl) => {
+  const d = new Date(`${String(tgl).slice(0, 10)}T00:00:00`)
+  return Number.isNaN(d.getTime())
+    ? String(tgl)
+    : d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 const formatSisa = (detik) => {
   if (detik === null || detik === undefined) return '–'
   const m = Math.floor(detik / 60)
@@ -225,17 +241,39 @@ function PantauUjian() {
             ujian.length === 0 ? (
               <p className="text-sm text-th-grey">Tidak ada ujian yang berlangsung untuk kelas ini.</p>
             ) : (
-              <ul className="flex flex-wrap gap-2" aria-label="Ujian yang berlangsung">
-                {ujian.map((u) => (
-                  <li key={u.id} className="rounded-xl border border-line bg-primary px-3 py-2 text-sm text-th-grey">
-                    <b className="font-medium text-ink">{u.mapel || u.judul}</b>
-                    {u.tipe && ` · ${u.tipe}`}
-                    {u.jam_mulai && ` · ${String(u.jam_mulai).slice(0, 5)}–${String(u.jam_selesai).slice(0, 5)}`}
-                    {` · ${u.total_soal} soal · ${u.durasi} menit`}
-                    {u.belum_mulai && <span className="ml-1 text-th-offgrey">(belum mulai)</span>}
-                    {u.berakhir && <span className="ml-1 font-medium text-ink">· sudah berakhir</span>}
-                  </li>
-                ))}
+              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Ujian kelas ini">
+                {[...ujian].sort(compareJadwal).map((u) => {
+                  const st = u.berakhir ? UJIAN_STATUS.berakhir : u.belum_mulai ? UJIAN_STATUS.belum_mulai : UJIAN_STATUS.berlangsung
+                  return (
+                    <li key={u.id} className="flex flex-col gap-3 rounded-2xl border border-line bg-primary p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-ink">{u.mapel || u.judul}</p>
+                          {u.tipe && <p className="text-xs text-th-grey">{u.tipe}</p>}
+                        </div>
+                        <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${st.cls}`}>{st.label}</span>
+                      </div>
+                      <div className="flex flex-col gap-1.5 text-sm text-th-grey">
+                        {u.tanggal && (
+                          <span className="flex items-center gap-2">
+                            <i className="fi fi-rr-calendar-clock flex text-th-offgrey" aria-hidden="true" />
+                            {formatTanggal(u.tanggal)}
+                          </span>
+                        )}
+                        {u.jam_mulai && (
+                          <span className="flex items-center gap-2">
+                            <i className="fi fi-rr-clock flex text-th-offgrey" aria-hidden="true" />
+                            {String(u.jam_mulai).slice(0, 5)} – {String(u.jam_selesai).slice(0, 5)}
+                          </span>
+                        )}
+                        <span className="flex items-center gap-2">
+                          <i className="fi fi-rr-document flex text-th-offgrey" aria-hidden="true" />
+                          {u.total_soal} soal · {u.durasi} menit
+                        </span>
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
             )
           )}

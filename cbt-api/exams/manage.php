@@ -15,7 +15,7 @@ if ($method === 'GET' && isset($_GET['deleted'])) {
         fail('Forbidden', 403);
     }
     $rows = db()->query("SELECT e.id, e.judul, e.tipe, e.tanggal, e.status, e.deleted_at, s.name AS mapel,
-               (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ')
+               (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY CAST(c.tingkat AS UNSIGNED), c.name SEPARATOR ', ')
                   FROM exam_classes ec JOIN classes c ON c.id = ec.class_id WHERE ec.exam_id = e.id) AS kelas,
                (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS jumlah_soal,
                (SELECT COUNT(*) FROM exam_sessions es WHERE es.exam_id = e.id) AS jumlah_peserta
@@ -50,7 +50,7 @@ if ($method === 'GET') {
                    (SELECT u.nama_lengkap FROM users u WHERE u.id = e.created_by) AS nama_pengampu,
                    (SELECT t.id FROM teachers t WHERE t.user_id = e.created_by LIMIT 1) AS pengampu_teacher_id";
     $sql = "SELECT e.*, s.name AS mapel, s.kode AS kode,
-                   (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ')
+                   (SELECT GROUP_CONCAT(DISTINCT c.name ORDER BY CAST(c.tingkat AS UNSIGNED), c.name SEPARATOR ', ')
                       FROM exam_classes ec JOIN classes c ON c.id = ec.class_id
                      WHERE ec.exam_id = e.id) AS kelas,
                    (SELECT sem.name FROM semesters sem WHERE sem.id = e.semester_id) AS semester,

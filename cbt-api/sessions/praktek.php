@@ -40,7 +40,7 @@ function praktekRows(int $examId): array
                            LEFT JOIN classes c ON c.id = st.class_id
                            JOIN exam_sessions sess ON sess.id = r.session_id
                            WHERE r.exam_id = ?
-                           ORDER BY c.name, u.nama_lengkap");
+                           ORDER BY CAST(c.tingkat AS UNSIGNED), c.name, u.nama_lengkap");
     $stmt->execute([$examId]);
     return array_map(fn($r) => [
         'session_id' => (int) $r['session_id'],

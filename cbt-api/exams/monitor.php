@@ -129,7 +129,7 @@ function monitorRows(array $user, array $exam, ?int $onlyClassId = null): array
         LEFT JOIN classes c ON c.id = st.class_id
         LEFT JOIN exam_sessions s ON s.id = (SELECT MAX(s2.id) FROM exam_sessions s2 WHERE s2.exam_id = $examId AND s2.student_id = st.id)
         WHERE EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'santri')$classFilter
-        ORDER BY c.name, u.nama_lengkap")->fetchAll();
+        ORDER BY CAST(c.tingkat AS UNSIGNED), c.name, u.nama_lengkap")->fetchAll();
 
     $items = [];
     $ringkas = ['belum_mulai' => 0, 'mengerjakan' => 0, 'selesai' => 0, 'tersuspend' => 0];
@@ -228,7 +228,7 @@ $classId = (int) ($_GET['class_id'] ?? 0);
 // Mode daftar kelas: kelas yang sedang punya ujian berlangsung
 if ($examId <= 0 && $classId <= 0) {
     $live = liveExams($user);
-    $allClasses = db()->query('SELECT id, name FROM classes ORDER BY name')->fetchAll();
+    $allClasses = db()->query('SELECT id, name FROM classes WHERE deleted_at IS NULL ORDER BY CAST(tingkat AS UNSIGNED), name')->fetchAll();
     $kelas = [];
     foreach ($allClasses as $c) {
         $cid = (int) $c['id'];

@@ -44,7 +44,7 @@ if ($httpMethod === 'GET') {
         JOIN users u ON u.id = st.user_id
         LEFT JOIN classes c ON c.id = st.class_id
         WHERE s.exam_id = ? AND a.question_id = ?
-        ORDER BY " . ANSWERED_SQL . " DESC, c.name, u.nama_lengkap");
+        ORDER BY " . ANSWERED_SQL . " DESC, CAST(c.tingkat AS UNSIGNED), c.name, u.nama_lengkap");
 
     $out = [];
     foreach ($qs->fetchAll() as $q) {
