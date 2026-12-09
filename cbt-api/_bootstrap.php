@@ -631,7 +631,63 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
+
+/**
+ * Apakah teks (nama mapel / judul ujian) menunjukkan mapel IT?
+ * "IT" harus huruf besar & berdiri sendiri; kata lain tidak peka huruf besar/kecil.
+ */
+function looksLikeIt(?string $text): bool
+{
+    $text = (string) $text;
+    return preg_match('/(?<![A-Za-z])(IT|I\.T\.?)(?![A-Za-z])/', $text) === 1
+        || preg_match('/\b(tik|informatika|komputer|teknologi\s+informasi|pemrograman|coding|programming)\b/i', $text) === 1;
+}
+
+/** id mapel berkode IT (dibuat bila belum ada). */
+function itSubjectId(PDO $pdo): int
+{
+    $id = (int) $pdo->query("SELECT id FROM subjects WHERE UPPER(TRIM(kode)) = 'IT' AND deleted_at IS NULL ORDER BY id LIMIT 1")->fetchColumn();
+    if ($id > 0) {
+        return $id;
+    }
+    // Mapel ber-nama IT tetapi kodenya kosong/lain → beri kode IT
+    foreach ($pdo->query('SELECT id, kode, name FROM subjects WHERE deleted_at IS NULL ORDER BY id')->fetchAll() as $s) {
+        if (looksLikeIt($s['name']) || looksLikeIt($s['kode'])) {
+            $pdo->prepare("UPDATE subjects SET kode = 'IT' WHERE id = ?")->execute([$s['id']]);
+            return (int) $s['id'];
+        }
+    }
+    $pdo->exec("INSERT INTO subjects (kode, name) VALUES ('IT', 'IT')");
+    return (int) $pdo->lastInsertId();
+}
+
+/**
+ * Pindahkan ujian yang terdeteksi IT (dari nama mapel / judul, mis. hasil import)
+ * ke mapel berkode IT. Mengembalikan jumlah ujian yang dipindahkan.
+ */
+function assignItExams(PDO $pdo): int
+{
+    $rows = $pdo->query('SELECT e.id, e.judul, s.kode, s.name FROM exams e LEFT JOIN subjects s ON s.id = e.subject_id')->fetchAll();
+    $targets = [];
+    foreach ($rows as $r) {
+        if (strtoupper(trim((string) $r['kode'])) === 'IT') {
+            continue;
+        }
+        if (looksLikeIt($r['name']) || looksLikeIt($r['kode']) || looksLikeIt($r['judul'])) {
+            $targets[] = (int) $r['id'];
+        }
+    }
+    if (!$targets) {
+        return 0;
+    }
+    $itId = itSubjectId($pdo);
+    $upd = $pdo->prepare('UPDATE exams SET subject_id = ? WHERE id = ?');
+    foreach ($targets as $id) {
+        $upd->execute([$itId, $id]);
+    }
+    return count($targets);
+}
 
 /**
  * Status ketuntasan: persentase poin yang diperoleh dibandingkan KKM (skala 0-100).
@@ -711,6 +767,11 @@ function ensureSchema(PDO $pdo, string $dbName): void
         }
         if (!$hasColumn('exam_results', 'poin_praktek')) {
             $pdo->exec('ALTER TABLE exam_results ADD COLUMN poin_praktek DECIMAL(6,2) NULL DEFAULT NULL AFTER max_poin');
+        }
+        // v7: ujian hasil import yang mapelnya IT (terdeteksi dari nama mapel / judul) → mapel kode IT
+        $moved = assignItExams($pdo);
+        if ($moved > 0) {
+            error_log("CBT schema v7: $moved ujian dipindahkan ke mapel IT");
         }
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {
