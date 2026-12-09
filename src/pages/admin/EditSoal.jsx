@@ -8,7 +8,6 @@
   import { useCBTStore } from '../../data/store/useCBTStore'
   import { apiRequest } from '../../api/client'
   import { isStaffRole } from '../../data/roles'
-  import PraktekPanel from './PraktekPanel'
   
   const questionTypes = ['Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Isian Singkat', 'Isian Paragraf']
   const tabs = ['pertanyaan', 'jawaban', 'setelan']
@@ -222,8 +221,11 @@
     const [selectedSessionId, setSelectedSessionId] = useState('')
     const [reviewQuestions, setReviewQuestions] = useState([])
     const [reviewFilter, setReviewFilter] = useState('essay')
-    // Mapel IT: nilai = Pilgan + Essai + Praktek (input praktek di tab Jawaban)
+    // Mapel IT: nilai = Pilgan + Essai + Praktek (nilai praktek diisi saat koreksi per santri)
     const [isPraktek, setIsPraktek] = useState(false)
+    const [praktekMaks, setPraktekMaks] = useState('')
+    const [praktekScore, setPraktekScore] = useState('')
+    const [praktekError, setPraktekError] = useState('')
   
     const [settings, setSettings] = useState({
       subject_id: '',
@@ -256,6 +258,7 @@
       const found = (resExams.data || []).find((e) => String(e.id) === String(examId))
       if (found) {
         setIsPraktek(String(found.kode || '').trim().toUpperCase() === 'IT')
+        setPraktekMaks(Number(found.poin_praktek_maks) > 0 ? String(Number(found.poin_praktek_maks)) : '')
         const firstClassName = (found.kelas || '').split(',')[0].trim()
         const matchedClass = allClasses.find((c) => c.name === firstClassName)
   
@@ -317,10 +320,16 @@
       if (listResults.length > 0) {
         const firstSess = String(listResults[0].session_id)
         setSelectedSessionId(firstSess)
+        setPraktekScore(praktekOf(listResults, firstSess))
         loadStudentReview(firstSess)
       }
     }
   
+    const praktekOf = (list, sessId) => {
+      const p = list.find((row) => String(row.session_id) === String(sessId))
+      return p && p.poin_praktek !== null && p.poin_praktek !== undefined ? String(Number(p.poin_praktek)) : ''
+    }
+
     const loadStudentReview = async (sessId) => {
       if (!sessId) return
       const res = await apiRequest(`/sessions/results.php?session_id=${sessId}`)
@@ -347,8 +356,10 @@
     }, [examId])
   
     const exam = examMeta
-    const totalPoints = questions.reduce((total, question) => total + Number(question.points || 0), 0)
+    const soalPoints = questions.reduce((total, question) => total + Number(question.points || 0), 0)
+    const totalPoints = soalPoints + (isPraktek ? Number(praktekMaks) || 0 : 0)
     const studentScore = reviewQuestions.reduce((total, question) => total + (Number(question.score) || 0), 0)
+      + (isPraktek ? Number(praktekScore) || 0 : 0)
     const currentParticipantIndex = participants.findIndex(
       (p) => String(p.session_id) === String(selectedSessionId)
     )
@@ -511,6 +522,19 @@
   
     const saveStudentGrades = async () => {
       if (!selectedSessionId) return
+      setPraktekError('')
+      if (isPraktek) {
+        const maks = praktekMaks === '' ? 0 : Number(praktekMaks)
+        const nilai = praktekScore === '' ? null : Number(praktekScore)
+        if (!Number.isFinite(maks) || maks < 0 || maks > 1000) {
+          setPraktekError('Poin maksimal praktek harus antara 0 dan 1000.')
+          return
+        }
+        if (nilai !== null && (!Number.isFinite(nilai) || nilai < 0 || nilai > maks)) {
+          setPraktekError(maks > 0 ? `Nilai praktek harus antara 0 dan ${maks}.` : 'Isi dulu poin maksimal praktek.')
+          return
+        }
+      }
       await apiRequest('/sessions/results.php', {
         method: 'PUT',
         body: {
@@ -521,12 +545,33 @@
           })),
         },
       })
+      if (isPraktek) {
+        try {
+          const res = await apiRequest('/sessions/praktek.php', {
+            method: 'PUT',
+            body: {
+              exam_id: Number(examId),
+              poin_praktek_maks: praktekMaks === '' ? 0 : Number(praktekMaks),
+              nilai: [{ session_id: Number(selectedSessionId), poin_praktek: praktekScore === '' ? null : Number(praktekScore) }],
+            },
+          })
+          const byId = new Map((res.data?.peserta || []).map((row) => [String(row.session_id), row.poin_praktek]))
+          setParticipants((current) => current.map((p) => (
+            byId.has(String(p.session_id)) ? { ...p, poin_praktek: byId.get(String(p.session_id)) } : p
+          )))
+        } catch (err) {
+          setPraktekError(err.message || 'Gagal menyimpan nilai praktek.')
+          return
+        }
+      }
       setSaveMsg('Nilai santri berhasil diperbarui!')
       setTimeout(() => setSaveMsg(''), 4000)
     }
   
     const selectStudent = (nextSessionId) => {
       setSelectedSessionId(nextSessionId)
+      setPraktekScore(praktekOf(participants, nextSessionId))
+      setPraktekError('')
       loadStudentReview(nextSessionId)
     }
   
@@ -773,14 +818,53 @@
               >
                 <SegmentedOption className="whitespace-nowrap px-4" value="pg">Pilihan Ganda</SegmentedOption>
                 <SegmentedOption className="whitespace-nowrap px-4" value="essay">Essay</SegmentedOption>
-                {isPraktek && <SegmentedOption className="whitespace-nowrap px-4" value="praktek">Praktek</SegmentedOption>}
               </SegmentedControl>
             </div>
   
             {/* Baris 3: Daftar Seluruh Soal Terfilter (Scrollable ke Bawah) */}
-            {isPraktek && reviewFilter === 'praktek' ? (
-              <PraktekPanel examId={examId} />
-            ) : participants.length === 0 ? (
+            {isPraktek && participants.length > 0 && (
+              <CardUni className="h-max rounded-2xl p-5">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-4">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-primary text-th-grey">
+                      <i className="fi fi-rr-computer" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-medium text-th-grey">Nilai Praktek</h2>
+                      <p className="text-xs text-th-offgrey">Nilai akhir = Pilgan + Essai + Praktek. Klik Simpan setelah mengisi.</p>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-th-grey">
+                    Poin maksimal
+                    <input
+                      aria-label="Poin maksimal praktek"
+                      type="number"
+                      min="0"
+                      max="1000"
+                      value={praktekMaks}
+                      onChange={(event) => setPraktekMaks(event.target.value)}
+                      className="w-16 rounded-lg border border-line bg-primary px-2 py-1 text-center text-sm text-th-grey outline-none focus:border-th-blue"
+                    />
+                  </label>
+                  <div className="flex items-center gap-2 text-sm text-th-grey">
+                    <input
+                      aria-label="Nilai praktek santri"
+                      type="number"
+                      min="0"
+                      max={praktekMaks || undefined}
+                      value={praktekScore}
+                      placeholder="-"
+                      onChange={(event) => setPraktekScore(event.target.value)}
+                      className="w-14 border-b border-line bg-transparent text-center text-sm text-th-grey outline-none focus:border-th-blue"
+                    />
+                    <span>/ {Number(praktekMaks) || 0}</span>
+                  </div>
+                </div>
+                {praktekError && <p className="mt-3 text-xs text-th-rose-darker">{praktekError}</p>}
+              </CardUni>
+            )}
+
+            {participants.length === 0 ? (
               <p className="rounded-2xl bg-primary py-10 text-center text-sm text-th-grey">
                 Belum ada santri yang mengumpulkan ujian ini.
               </p>
