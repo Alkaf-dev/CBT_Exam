@@ -20,9 +20,6 @@ const formatSisa = (detik) => {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
-// Ujian yang layak dipantau: aktif dan belum lewat jam selesai
-const isLive = (ex) => ex.status === 'aktif' && !(Number(ex.detik_menuju_selesai) < 0)
-
 // Dialog kecil: pilih berapa menit tambahan (untuk "Tambah waktu" atau "Buka lagi")
 function TimeDialog({ target, onClose, onConfirm, busy }) {
   const [menit, setMenit] = useState(10)
@@ -83,7 +80,7 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
 
 function PantauUjian() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [exams, setExams] = useState(null)
+  const [kelasList, setKelasList] = useState(null)
   const [rawData, setData] = useState(null)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
@@ -93,43 +90,37 @@ function PantauUjian() {
   const [notice, setNotice] = useState('')
   const [timeTarget, setTimeTarget] = useState(null) // { row, action: 'add_time' | 'reopen' }
 
-  const examId = Number(searchParams.get('exam')) || null
-  // Data ujian sebelumnya tidak ditampilkan saat berpindah ujian
-  const data = rawData && rawData.exam.id === examId ? rawData : null
+  // Dipantau per kelas; ?exam= (tautan dari Daftar Ujian / Dashboard) tetap didukung
+  const classId = Number(searchParams.get('kelas')) || null
+  const examId = classId ? null : Number(searchParams.get('exam')) || null
+  const viewKey = classId ? `k${classId}` : examId ? `e${examId}` : null
+  // Data pilihan sebelumnya tidak ditampilkan saat berpindah kelas
+  const data = rawData && rawData.key === viewKey ? rawData : null
 
+  const loadKelas = useCallback(() => apiRequest('/exams/monitor.php')
+    .then((res) => setKelasList(res.data?.kelas || []))
+    .catch(() => setKelasList((cur) => cur || [])), [])
+
+  // Pilih otomatis kelas yang ujiannya sudah dimulai; bila belum ada, kelas pertama
   useEffect(() => {
-    apiRequest('/exams/manage.php')
-      .then((res) => setExams(res.data || []))
-      .catch(() => setExams([]))
-  }, [])
-
-  const liveExams = useMemo(() => (exams || []).filter(isLive), [exams])
-  // Ujian terpilih yang sudah berakhir tetap boleh dibuka lewat tautan
-  const options = useMemo(() => {
-    const list = [...liveExams]
-    const picked = (exams || []).find((e) => Number(e.id) === examId)
-    if (picked && !list.some((e) => e.id === picked.id)) list.unshift(picked)
-    return list
-  }, [exams, liveExams, examId])
-
-  // Pilih otomatis ujian yang sudah dimulai; bila belum ada, yang terjadwal paling awal
-  useEffect(() => {
-    if (!examId && liveExams.length > 0) {
-      const started = liveExams.find((e) => !(Number(e.detik_menuju_mulai) > 0))
-      setSearchParams({ exam: String((started || liveExams[0]).id) }, { replace: true })
+    if (!classId && !examId && kelasList?.length > 0) {
+      const started = kelasList.find((k) => k.sudah_mulai)
+      setSearchParams({ kelas: String((started || kelasList[0]).id) }, { replace: true })
     }
-  }, [examId, liveExams, setSearchParams])
+  }, [classId, examId, kelasList, setSearchParams])
 
   const load = useCallback(() => {
-    if (!examId) return Promise.resolve()
-    return apiRequest(`/exams/monitor.php?exam_id=${examId}`)
+    loadKelas()
+    if (!viewKey) return Promise.resolve()
+    const url = classId ? `/exams/monitor.php?class_id=${classId}` : `/exams/monitor.php?exam_id=${examId}`
+    return apiRequest(url)
       .then((res) => {
-        setData(res.data)
+        setData({ ...res.data, key: viewKey })
         setError('')
         setUpdatedAt(new Date())
       })
       .catch((err) => setError(err.message || 'Gagal memuat data pemantauan.'))
-  }, [examId])
+  }, [classId, examId, viewKey, loadKelas])
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -162,7 +153,7 @@ function PantauUjian() {
     try {
       const res = await apiRequest('/exams/monitor.php', {
         method: 'POST',
-        body: { action, exam_id: examId, student_id: row.student_id, menit },
+        body: { action, exam_id: row.exam_id, student_id: row.student_id, menit },
       })
       setNotice(`${row.nama}: ${res.message}`)
       setTimeout(() => setNotice(''), 6000)
@@ -184,10 +175,11 @@ function PantauUjian() {
       .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.nama.localeCompare(b.nama))
   }, [data, search, statusFilter])
 
-  const totalSoal = data?.total_soal || 0
   const ringkas = data?.ringkasan || {}
   const total = (data?.santri || []).length
-  const examAktif = data?.exam.status === 'aktif'
+  const ujian = data?.ujian || []
+  const multiUjian = ujian.length > 1
+  const options = kelasList || []
   const actionClass = 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-primary px-3 text-xs font-medium text-th-grey hover:bg-page'
 
   return (
@@ -199,28 +191,29 @@ function PantauUjian() {
             Diperbarui otomatis tiap 10 detik{updatedAt && ` · terakhir ${updatedAt.toLocaleTimeString('id-ID')}`}
           </p>
         </div>
-        {options.length > 0 && (
+        {(options.length > 0 || examId) && (
           <select
-            aria-label="Pilih ujian"
-            value={examId || ''}
+            aria-label="Pilih kelas"
+            value={classId || ''}
             onChange={(e) => {
               setStatusFilter('semua')
-              setSearchParams({ exam: e.target.value })
+              setSearchParams({ kelas: e.target.value })
             }}
-            className="h-11 min-w-72 cursor-pointer rounded-xl border-[1.2px] border-line bg-primary px-3 text-sm text-ink outline-none focus:border-th-grey"
+            className="h-11 min-w-56 cursor-pointer rounded-xl border-[1.2px] border-line bg-primary px-3 text-sm text-ink outline-none focus:border-th-grey"
           >
-            {options.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {[ex.mapel || ex.judul, ex.tipe, ex.kelas && `Kelas ${ex.kelas}`, Number(ex.detik_menuju_mulai) > 0 && '(belum mulai)'].filter(Boolean).join(' · ')}
+            {!classId && <option value="">{examId ? 'Pilih kelas…' : 'Pilih kelas'}</option>}
+            {options.map((k) => (
+              <option key={k.id} value={k.id}>
+                Kelas {k.name}{!k.sudah_mulai ? ' (belum mulai)' : ''}
               </option>
             ))}
           </select>
         )}
       </header>
 
-      {exams === null ? (
+      {kelasList === null && !examId ? (
         <p className="text-sm text-th-grey">Memuat...</p>
-      ) : options.length === 0 ? (
+      ) : options.length === 0 && !examId ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-12 text-center text-th-grey">
           <i className="fi fi-rr-screen text-3xl text-th-offgrey" aria-hidden="true" />
           <p className="text-lg font-medium">Tidak ada ujian yang sedang berlangsung</p>
@@ -229,12 +222,22 @@ function PantauUjian() {
       ) : (
         <div className="flex flex-col gap-6">
           {data && (
-            <p className="text-sm text-th-grey">
-              {data.exam.tanggal && new Date(`${String(data.exam.tanggal).slice(0, 10)}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}
-              {data.exam.jam_mulai && ` · ${String(data.exam.jam_mulai).slice(0, 5)}–${String(data.exam.jam_selesai).slice(0, 5)}`}
-              {` · ${totalSoal} soal · ${data.exam.durasi} menit`}
-              {data.exam.berakhir && <b className="ml-2 font-medium text-ink">· Ujian sudah berakhir</b>}
-            </p>
+            ujian.length === 0 ? (
+              <p className="text-sm text-th-grey">Tidak ada ujian yang berlangsung untuk kelas ini.</p>
+            ) : (
+              <ul className="flex flex-wrap gap-2" aria-label="Ujian yang berlangsung">
+                {ujian.map((u) => (
+                  <li key={u.id} className="rounded-xl border border-line bg-primary px-3 py-2 text-sm text-th-grey">
+                    <b className="font-medium text-ink">{u.mapel || u.judul}</b>
+                    {u.tipe && ` · ${u.tipe}`}
+                    {u.jam_mulai && ` · ${String(u.jam_mulai).slice(0, 5)}–${String(u.jam_selesai).slice(0, 5)}`}
+                    {` · ${u.total_soal} soal · ${u.durasi} menit`}
+                    {u.belum_mulai && <span className="ml-1 text-th-offgrey">(belum mulai)</span>}
+                    {u.berakhir && <span className="ml-1 font-medium text-ink">· sudah berakhir</span>}
+                  </li>
+                ))}
+              </ul>
+            )
           )}
 
           <div className="flex flex-wrap gap-2" role="group" aria-label="Saring status santri">
@@ -276,6 +279,7 @@ function PantauUjian() {
                 <thead className="bg-page text-left text-th-grey">
                   <tr>
                     <th scope="col" className="px-4 py-3 font-medium">Santri</th>
+                    {multiUjian && <th scope="col" className="px-4 py-3 font-medium">Ujian</th>}
                     <th scope="col" className="px-4 py-3 font-medium">Status</th>
                     <th scope="col" className="px-4 py-3 font-medium">Terjawab</th>
                     <th scope="col" className="px-4 py-3 font-medium">Sisa waktu</th>
@@ -285,12 +289,14 @@ function PantauUjian() {
                 </thead>
                 <tbody>
                   {rows.length === 0 && (
-                    <tr><td colSpan={6} className="px-4 py-8 text-center text-th-grey">Tidak ada santri yang cocok.</td></tr>
+                    <tr><td colSpan={multiUjian ? 7 : 6} className="px-4 py-8 text-center text-th-grey">Tidak ada santri yang cocok.</td></tr>
                   )}
                   {rows.map((r) => {
-                    const st = r.status === 'belum_mulai' && data.exam.berakhir
+                    const st = r.status === 'belum_mulai' && r.berakhir
                       ? { ...STATUS.belum_mulai, label: 'Tidak mengikuti' }
                       : STATUS[r.status]
+                    const totalSoal = r.total_soal || 0
+                    const examAktif = r.exam_aktif
                     const persen = totalSoal > 0 ? Math.min(100, Math.round((r.terjawab / totalSoal) * 100)) : 0
                     return (
                       <tr key={r.student_id} className="border-t border-line align-middle">
@@ -298,6 +304,12 @@ function PantauUjian() {
                           <p className="font-medium">{r.nama}</p>
                           <p className="text-xs text-th-grey">{[r.nis && `NIS ${r.nis}`, r.kelas && `Kelas ${r.kelas}`].filter(Boolean).join(' · ')}</p>
                         </td>
+                        {multiUjian && (
+                          <td className="px-4 py-3 text-th-grey">
+                            {r.mapel}
+                            {r.belum_ujian?.length > 0 && <p className="text-xs text-th-offgrey">Belum: {r.belum_ujian.join(', ')}</p>}
+                          </td>
+                        )}
                         <td className="px-4 py-3">
                           <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${st.cls}`}>
                             <i className={`fi ${st.icon} text-[10px]`} aria-hidden="true" />

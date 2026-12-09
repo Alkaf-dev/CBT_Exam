@@ -99,13 +99,215 @@ if ($httpMethod === 'POST') {
 
 method('GET');
 
-$examId = (int) ($_GET['exam_id'] ?? 0);
-if ($examId <= 0) {
-    fail('exam_id wajib diisi.');
+/**
+ * Baris pemantauan untuk satu ujian (opsional hanya satu kelas).
+ * Mengembalikan [items, ringkasan].
+ */
+function monitorRows(array $user, array $exam, ?int $onlyClassId = null): array
+{
+    $examId = (int) $exam['id'];
+    $now = time();
+    $berakhir = $exam['status'] === 'selesai' || (($w = examWindow($exam)) !== null && $w[1] < $now);
+
+    // Santri sasaran: kelas yang dituju ujian; ujian tanpa kelas = semua santri
+    $classIds = array_map('intval', db()->query('SELECT class_id FROM exam_classes WHERE exam_id = ' . $examId)->fetchAll(PDO::FETCH_COLUMN));
+    if ($onlyClassId !== null) {
+        $classIds = [$onlyClassId];
+    }
+    $classFilter = $classIds ? ' AND st.class_id IN (' . implode(',', $classIds) . ')' : '';
+
+    $rows = db()->query("SELECT st.id AS student_id, u.id AS user_id, u.nama_lengkap, u.status AS user_status,
+            st.nis, c.name AS kelas,
+            s.id AS session_id, s.status AS session_status, s.started_at, s.submitted_at, s.extra_seconds,
+            (SELECT COUNT(*) FROM exam_answers a WHERE a.session_id = s.id
+                AND ((a.selected_option_ids IS NOT NULL AND a.selected_option_ids NOT IN ('', '[]'))
+                     OR (a.answer_text IS NOT NULL AND TRIM(a.answer_text) <> ''))) AS terjawab,
+            (SELECT COUNT(*) FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id) AS pelanggaran,
+            (SELECT v.description FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id ORDER BY v.id DESC LIMIT 1) AS pelanggaran_terakhir
+        FROM students st
+        JOIN users u ON u.id = st.user_id AND u.deleted_at IS NULL
+        LEFT JOIN classes c ON c.id = st.class_id
+        LEFT JOIN exam_sessions s ON s.id = (SELECT MAX(s2.id) FROM exam_sessions s2 WHERE s2.exam_id = $examId AND s2.student_id = st.id)
+        WHERE EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'santri')$classFilter
+        ORDER BY c.name, u.nama_lengkap")->fetchAll();
+
+    $items = [];
+    $ringkas = ['belum_mulai' => 0, 'mengerjakan' => 0, 'selesai' => 0, 'tersuspend' => 0];
+    foreach ($rows as $r) {
+        // Status dari sesi ujian INI; "tersuspend" hanya bila suspend terjadi di ujian ini
+        // (ada pelanggaran di sesi ini) atau santri belum mulai dan akunnya sedang disuspend
+        $suspended = $r['user_status'] === 'suspended';
+        if ($suspended && ($r['session_status'] === null || $r['session_status'] === 'in_progress' || (int) $r['pelanggaran'] > 0)) {
+            $status = 'tersuspend';
+        } elseif ($r['session_status'] === null) {
+            $status = 'belum_mulai';
+        } elseif ($r['session_status'] === 'in_progress') {
+            $status = 'mengerjakan';
+        } else {
+            $status = 'selesai';
+        }
+        $ringkas[$status]++;
+
+        $sisa = null;
+        if ($status === 'mengerjakan') {
+            $sisa = max(0, sessionDeadline(['started_at' => $r['started_at'], 'extra_seconds' => $r['extra_seconds']], $exam) - $now);
+        }
+
+        $items[] = [
+            'student_id' => (int) $r['student_id'],
+            'user_id' => (int) $r['user_id'],
+            'nama' => $r['nama_lengkap'],
+            'nis' => $r['nis'],
+            'kelas' => $r['kelas'],
+            'status' => $status,
+            'session_status' => $r['session_status'],
+            'started_at' => $r['started_at'],
+            'submitted_at' => $r['submitted_at'],
+            'terjawab' => (int) $r['terjawab'],
+            'sisa_detik' => $sisa,
+            'tambahan_menit' => (int) round(((int) ($r['extra_seconds'] ?? 0)) / 60),
+            'pelanggaran' => (int) $r['pelanggaran'],
+            'pelanggaran_terakhir' => $r['pelanggaran_terakhir'],
+            'can_manage' => canManageUser($user, (int) $r['user_id']),
+            // Info ujian per baris (dipakai mode per kelas)
+            'exam_id' => $examId,
+            'exam_aktif' => $exam['status'] === 'aktif',
+            'berakhir' => $berakhir,
+        ];
+    }
+    return [$items, $ringkas];
 }
+
+function examInfo(array $exam, int $totalSoal): array
+{
+    $now = time();
+    $w = examWindow($exam);
+    return [
+        'id' => (int) $exam['id'],
+        'judul' => $exam['judul'],
+        'mapel' => $exam['mapel'] ?? null,
+        'tipe' => $exam['tipe'] ?? null,
+        'status' => $exam['status'],
+        'tanggal' => $exam['tanggal'],
+        'jam_mulai' => $exam['jam_mulai'],
+        'jam_selesai' => $exam['jam_selesai'],
+        'durasi' => (int) $exam['durasi'],
+        'total_soal' => $totalSoal,
+        'belum_mulai' => $w !== null && $w[0] > $now,
+        'berakhir' => $exam['status'] === 'selesai' || ($w !== null && $w[1] < $now),
+    ];
+}
+
+/**
+ * Ujian aktif yang belum lewat jam selesai (dan boleh diakses user), beserta kelas tujuannya.
+ * Kelas kosong = ujian untuk semua kelas.
+ */
+function liveExams(array $user): array
+{
+    $now = time();
+    $list = db()->query("SELECT e.*, s.name AS mapel FROM exams e LEFT JOIN subjects s ON s.id = e.subject_id
+                         WHERE e.status = 'aktif' AND e.deleted_at IS NULL ORDER BY e.tanggal, e.jam_mulai")->fetchAll();
+    $out = [];
+    foreach ($list as $e) {
+        $w = examWindow($e);
+        if ($w !== null && $w[1] < $now) {
+            continue;
+        }
+        if (!canManageExam($user, (int) $e['id'])) {
+            continue;
+        }
+        $e['class_ids'] = array_map('intval', db()->query('SELECT class_id FROM exam_classes WHERE exam_id = ' . (int) $e['id'])->fetchAll(PDO::FETCH_COLUMN));
+        $out[] = $e;
+    }
+    return $out;
+}
+
+$examId = (int) ($_GET['exam_id'] ?? 0);
+$classId = (int) ($_GET['class_id'] ?? 0);
+
+// Mode daftar kelas: kelas yang sedang punya ujian berlangsung
+if ($examId <= 0 && $classId <= 0) {
+    $live = liveExams($user);
+    $allClasses = db()->query('SELECT id, name FROM classes ORDER BY name')->fetchAll();
+    $kelas = [];
+    foreach ($allClasses as $c) {
+        $cid = (int) $c['id'];
+        $ujian = array_values(array_filter($live, fn($e) => !$e['class_ids'] || in_array($cid, $e['class_ids'], true)));
+        if (!$ujian) {
+            continue;
+        }
+        $kelas[] = [
+            'id' => $cid,
+            'name' => $c['name'],
+            'jumlah_ujian' => count($ujian),
+            'sudah_mulai' => count(array_filter($ujian, fn($e) => ($w = examWindow($e)) === null || $w[0] <= time())) > 0,
+            'mapel' => array_values(array_unique(array_map(fn($e) => $e['mapel'] ?: $e['judul'], $ujian))),
+        ];
+    }
+    ok(['kelas' => $kelas]);
+}
+
+// Mode per kelas: semua santri kelas ini pada ujian-ujian yang sedang berlangsung
+if ($classId > 0) {
+    $cs = db()->prepare('SELECT id, name FROM classes WHERE id = ? LIMIT 1');
+    $cs->execute([$classId]);
+    $class = $cs->fetch();
+    if (!$class) {
+        fail('Kelas tidak ditemukan.', 404);
+    }
+    $ujian = array_values(array_filter(liveExams($user), fn($e) => !$e['class_ids'] || in_array($classId, $e['class_ids'], true)));
+
+    $exams = [];
+    $perStudent = [];
+    // Satu baris per santri: ujian yang paling perlu diperhatikan
+    $prio = ['tersuspend' => 4, 'mengerjakan' => 3, 'selesai' => 2, 'belum_mulai' => 1];
+    $belumUjian = []; // student_id => mapel ujian (yang sudah dimulai) yang belum ia kerjakan
+    foreach ($ujian as $e) {
+        $totalSoal = (int) db()->query('SELECT COUNT(*) FROM questions WHERE exam_id = ' . (int) $e['id'])->fetchColumn();
+        $info = examInfo($e, $totalSoal);
+        $exams[] = $info;
+        [$items] = monitorRows($user, $e, $classId);
+        foreach ($items as $it) {
+            $it['mapel'] = $e['mapel'] ?: $e['judul'];
+            $it['total_soal'] = $totalSoal;
+            $sid = $it['student_id'];
+            $cur = $perStudent[$sid] ?? null;
+            if ($it['status'] === 'belum_mulai' && !$info['belum_mulai']) {
+                $belumUjian[$sid][] = $it['mapel'];
+            }
+            // "Belum mulai" untuk ujian yang jadwalnya belum tiba tidak menggeser ujian lain.
+            $p = $prio[$it['status']];
+            if ($it['status'] === 'belum_mulai' && $info['belum_mulai']) {
+                $p = 0;
+            }
+            if ($cur === null || $p > $cur['_p']) {
+                $it['_p'] = $p;
+                $perStudent[$sid] = $it;
+            }
+        }
+    }
+    $santri = [];
+    $ringkas = ['belum_mulai' => 0, 'mengerjakan' => 0, 'selesai' => 0, 'tersuspend' => 0];
+    foreach ($perStudent as $sid => $it) {
+        unset($it['_p']);
+        // Ujian lain yang sudah dimulai tetapi belum dikerjakan santri ini
+        $it['belum_ujian'] = array_values(array_diff($belumUjian[$sid] ?? [], [$it['mapel']]));
+        $ringkas[$it['status']]++;
+        $santri[] = $it;
+    }
+    usort($santri, fn($a, $b) => strcmp((string) $a['nama'], (string) $b['nama']));
+    ok([
+        'kelas' => ['id' => (int) $class['id'], 'name' => $class['name']],
+        'ujian' => $exams,
+        'ringkasan' => $ringkas,
+        'santri' => $santri,
+    ]);
+}
+
+// Mode per ujian (tautan dari Daftar Ujian / Dashboard)
 requireExamAccess($user, $examId);
 
-$stmt = db()->prepare('SELECT * FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+$stmt = db()->prepare('SELECT e.*, s.name AS mapel FROM exams e LEFT JOIN subjects s ON s.id = e.subject_id WHERE e.id = ? AND e.deleted_at IS NULL LIMIT 1');
 $stmt->execute([$examId]);
 $exam = $stmt->fetch();
 if (!$exam) {
@@ -113,79 +315,17 @@ if (!$exam) {
 }
 
 $totalSoal = (int) db()->query('SELECT COUNT(*) FROM questions WHERE exam_id = ' . $examId)->fetchColumn();
-
-// Santri sasaran: kelas yang dituju ujian; ujian tanpa kelas = semua santri
-$classIds = array_map('intval', db()->query('SELECT class_id FROM exam_classes WHERE exam_id = ' . $examId)->fetchAll(PDO::FETCH_COLUMN));
-$classFilter = $classIds ? ' AND st.class_id IN (' . implode(',', $classIds) . ')' : '';
-
-$rows = db()->query("SELECT st.id AS student_id, u.id AS user_id, u.nama_lengkap, u.status AS user_status,
-        st.nis, c.name AS kelas,
-        s.id AS session_id, s.status AS session_status, s.started_at, s.submitted_at, s.extra_seconds,
-        (SELECT COUNT(*) FROM exam_answers a WHERE a.session_id = s.id
-            AND ((a.selected_option_ids IS NOT NULL AND a.selected_option_ids NOT IN ('', '[]'))
-                 OR (a.answer_text IS NOT NULL AND TRIM(a.answer_text) <> ''))) AS terjawab,
-        (SELECT COUNT(*) FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id) AS pelanggaran,
-        (SELECT v.description FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id ORDER BY v.id DESC LIMIT 1) AS pelanggaran_terakhir
-    FROM students st
-    JOIN users u ON u.id = st.user_id AND u.deleted_at IS NULL
-    LEFT JOIN classes c ON c.id = st.class_id
-    LEFT JOIN exam_sessions s ON s.id = (SELECT MAX(s2.id) FROM exam_sessions s2 WHERE s2.exam_id = $examId AND s2.student_id = st.id)
-    WHERE EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'santri')$classFilter
-    ORDER BY c.name, u.nama_lengkap")->fetchAll();
-
-$now = time();
-$items = [];
-$ringkas = ['belum_mulai' => 0, 'mengerjakan' => 0, 'selesai' => 0, 'tersuspend' => 0];
-foreach ($rows as $r) {
-    // Status dari sesi ujian INI; "tersuspend" hanya bila suspend terjadi di ujian ini
-    // (ada pelanggaran di sesi ini) atau santri belum mulai dan akunnya sedang disuspend
-    $suspended = $r['user_status'] === 'suspended';
-    if ($suspended && ($r['session_status'] === null || $r['session_status'] === 'in_progress' || (int) $r['pelanggaran'] > 0)) {
-        $status = 'tersuspend';
-    } elseif ($r['session_status'] === null) {
-        $status = 'belum_mulai';
-    } elseif ($r['session_status'] === 'in_progress') {
-        $status = 'mengerjakan';
-    } else {
-        $status = 'selesai';
-    }
-    $ringkas[$status]++;
-
-    $sisa = null;
-    if ($status === 'mengerjakan') {
-        $sisa = max(0, sessionDeadline(['started_at' => $r['started_at'], 'extra_seconds' => $r['extra_seconds']], $exam) - $now);
-    }
-
-    $items[] = [
-        'student_id' => (int) $r['student_id'],
-        'user_id' => (int) $r['user_id'],
-        'nama' => $r['nama_lengkap'],
-        'nis' => $r['nis'],
-        'kelas' => $r['kelas'],
-        'status' => $status,
-        'session_status' => $r['session_status'],
-        'started_at' => $r['started_at'],
-        'submitted_at' => $r['submitted_at'],
-        'terjawab' => (int) $r['terjawab'],
-        'sisa_detik' => $sisa,
-        'tambahan_menit' => (int) round(((int) ($r['extra_seconds'] ?? 0)) / 60),
-        'pelanggaran' => (int) $r['pelanggaran'],
-        'pelanggaran_terakhir' => $r['pelanggaran_terakhir'],
-        'can_manage' => canManageUser($user, (int) $r['user_id']),
-    ];
+[$items, $ringkas] = monitorRows($user, $exam);
+$info = examInfo($exam, $totalSoal);
+foreach ($items as &$it) {
+    $it['mapel'] = $exam['mapel'] ?: $exam['judul'];
+    $it['total_soal'] = $totalSoal;
 }
+unset($it);
 
 ok([
-    'exam' => [
-        'id' => (int) $exam['id'],
-        'judul' => $exam['judul'],
-        'status' => $exam['status'],
-        'tanggal' => $exam['tanggal'],
-        'jam_mulai' => $exam['jam_mulai'],
-        'jam_selesai' => $exam['jam_selesai'],
-        'durasi' => (int) $exam['durasi'],
-        'berakhir' => $exam['status'] === 'selesai' || (($w = examWindow($exam)) !== null && $w[1] < $now),
-    ],
+    'exam' => $info,
+    'ujian' => [$info],
     'total_soal' => $totalSoal,
     'ringkasan' => $ringkas,
     'santri' => $items,

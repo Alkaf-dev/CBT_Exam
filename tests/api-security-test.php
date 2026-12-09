@@ -224,6 +224,16 @@ try {
     [$st, $res] = http('GET', "$base/exams/monitor.php?exam_id=$examOpen", null, $a);
     $mon = array_values(array_filter($res['data']['santri'] ?? [], fn($r) => (int) $r['student_id'] === $studentId))[0] ?? [];
     check('Pantau ujian menampilkan santri peserta & jumlah soal', $st === 200 && ($res['data']['total_soal'] ?? 0) === 2 && in_array($mon['status'] ?? '', ['mengerjakan', 'selesai'], true), "status $st, " . ($mon['status'] ?? '-'));
+    $monClass = (int) $pdo->query("SELECT class_id FROM students WHERE id = $studentId")->fetchColumn();
+    [$st, $res] = http('GET', "$base/exams/monitor.php", null, $a);
+    check('Pantau: daftar kelas yang sedang ujian', $st === 200 && in_array($monClass, array_map(fn($k) => (int) $k['id'], $res['data']['kelas'] ?? []), true), "status $st");
+    [$st, $res] = http('GET', "$base/exams/monitor.php?class_id=$monClass", null, $a);
+    $monK = array_values(array_filter($res['data']['santri'] ?? [], fn($r) => (int) $r['student_id'] === $studentId))[0] ?? [];
+    check('Pantau per kelas menampilkan santri & ujiannya', $st === 200 && (int) ($monK['exam_id'] ?? 0) === $examOpen && in_array($examOpen, array_map(fn($u) => (int) $u['id'], $res['data']['ujian'] ?? []), true), "status $st");
+    [$st, $res] = http('GET', "$base/exams/monitor.php?class_id=$monClass", null, $g);
+    check('Pantau per kelas: guru tidak melihat ujian tanpa akses', $st === 200 && !in_array($examOpen, array_map(fn($u) => (int) $u['id'], $res['data']['ujian'] ?? []), true), "status $st");
+    [$st] = http('GET', "$base/exams/monitor.php?class_id=$monClass", null, $s);
+    check('Santri tidak bisa memantau per kelas', $st === 403, "status $st");
     [$st] = http('GET', "$base/exams/monitor.php?exam_id=$examOpen", null, $g);
     check('Guru tidak bisa memantau ujian milik orang lain', $st === 403, "status $st");
     [$st] = http('GET', "$base/exams/monitor.php?exam_id=$examOpen", null, $s);
