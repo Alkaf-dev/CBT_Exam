@@ -14,11 +14,11 @@ function Dashboard() {
   const userData = useCBTStore((state) => state.userData)
   const labelUjian = useCBTStore((state) => state.labelUjian)
   const transitionNavigate = useTransitionNavigate()
-  const [offlineNotice, setOfflineNotice] = useState(() => {
-    const msg = sessionStorage.getItem('cbt_offline_notice') || ''
-    if (msg) sessionStorage.removeItem('cbt_offline_notice')
-    return msg
-  })
+  const [offlineNotice, setOfflineNotice] = useState(() => sessionStorage.getItem('cbt_offline_notice') || '')
+  // Hapus setelah tampil (bukan di dalam initializer: StrictMode memanggilnya dua kali)
+  useEffect(() => {
+    sessionStorage.removeItem('cbt_offline_notice')
+  }, [])
 
   useEffect(() => {
     Promise.all([

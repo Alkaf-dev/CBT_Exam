@@ -3,6 +3,10 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/cbt-api'
 // Server sesekali menolak koneksi database sesaat (batas koneksi hosting saat ramai).
 // Respons itu (503 + db_retry) dikirim sebelum ada data yang diubah, jadi aman diulang.
 const DB_RETRY_DELAYS = [800, 2000, 4000]
+// Saat hosting mentok batas resource, file sesi login bisa gagal terbaca sesaat sehingga
+// server menjawab 401 padahal santri masih login. Ulangi singkat sebelum dianggap logout.
+// Endpoint /auth/* tidak diulang (401 di sana memang berarti belum login / password salah).
+const AUTH_RETRY_DELAYS = [1000, 2500]
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -12,10 +16,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const DEFAULT_TIMEOUT_MS = 30000
 
 export async function apiRequest(endpoint, options = {}) {
+  let authAttempt = 0
   for (let attempt = 0; ; attempt++) {
     try {
       return await apiRequestOnce(endpoint, options)
     } catch (err) {
+      if (err.status === 401 && !endpoint.startsWith('/auth/') && authAttempt < AUTH_RETRY_DELAYS.length) {
+        await sleep(AUTH_RETRY_DELAYS[authAttempt++])
+        continue
+      }
       if (!err.data?.db_retry || attempt >= DB_RETRY_DELAYS.length) throw err
       await sleep(DB_RETRY_DELAYS[attempt] + Math.random() * 500)
     }

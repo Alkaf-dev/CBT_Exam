@@ -161,6 +161,26 @@ export default function ExamSession() {
     })
   }
 
+  // Sesi login hilang di tengah ujian (bukan pelanggaran): matikan pengawas, simpan jawaban
+  // di perangkat, lalu minta santri login lagi dan melanjutkan ujian.
+  const handleSessionExpired = () => {
+    if (isPunishingRef.current) return
+    isPunishingRef.current = true
+    setSessionGuard(false)
+    saveLocalBackup(answers)
+    // Tanda agar backup lokal (termasuk esai yang belum sempat tersimpan) dipulihkan & dikirim ulang
+    if (sessionId) localStorage.setItem(`cbt_wifi_recovery_sess_${sessionId}`, '1')
+    sessionStorage.setItem(
+      'cbt_offline_notice',
+      'Sesi login Anda sempat berakhir. Jawaban Anda aman tersimpan—tekan "Mulai Ujian" pada ujian yang sama untuk melanjutkan dan mengirim jawaban.'
+    )
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {})
+    }
+    useCBTStore.setState({ isAuthenticated: false })
+    navigate('/auth', { replace: true })
+  }
+
   // Eksekusi hukuman seketika: Submit Ujian + Suspend Akun + Lempar ke /suspended
   const triggerViolationSuspend = async (type, description) => {
     if (!isGuardActive() || isAdminPreview || !sessionId || isPunishingRef.current || isSubmittingRef.current) return
@@ -574,6 +594,10 @@ export default function ExamSession() {
     } catch (err) {
       isSubmittingRef.current = false
       setIsSubmitting(false)
+      if (err?.status === 401) {
+        handleSessionExpired()
+        return
+      }
       setSubmitError(err.message || 'Gagal mengirim ujian karena koneksi tidak stabil.')
     }
   }

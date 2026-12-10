@@ -59,7 +59,15 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
         'samesite' => $secure ? 'None' : 'Lax',
     ]);
     session_name('cbt_session');
-    session_start();
+    $sessionStarted = @session_start();
+    // Cookie sesi dikirim tetapi isinya kosong = sesi hilang (file sesi terhapus / gagal dibaca).
+    // Dicatat agar penyebab "Unauthorized" di tengah ujian bisa ditelusuri.
+    if (!$sessionStarted || (isset($_COOKIE['cbt_session']) && empty($_SESSION['uid'])
+            && !str_contains((string) ($_SERVER['REQUEST_URI'] ?? ''), '/auth/login.php'))) {
+        logDbError(0, $sessionStarted ? -1 : -2, $sessionStarted
+            ? 'SESSION_EMPTY save_path=' . session_save_path() . ' gc=' . ini_get('session.gc_maxlifetime')
+            : 'SESSION_START_FAILED ' . (error_get_last()['message'] ?? ''));
+    }
 }
 
 function db(): PDO
