@@ -282,8 +282,10 @@ export function startShortcutBlocker(_0x3a0) {
     // - Jika Ctrl sudah ditahan (Ctrl + Win), anggap aman (menuju Win + Ctrl + O)
     // - Jika Win ditekan sendirian tanpa Ctrl, tunggu 400ms apakah Ctrl menyusul; jika tidak, suspend
     if (_0x3a3 === 'meta' || _0x3a3 === 'os') {
-      // Tombol Windows ditekan: langsung kosongkan layar sebelum Shift+S (snip) sempat menyusul
-      raiseShield()
+      // Tombol Windows ditekan: langsung kosongkan layar sebelum Shift+S (snip) sempat menyusul.
+      // Selalu diberi batas waktu: bila menu Start terbuka, keyup tombol Windows tidak sampai ke
+      // browser sehingga layar akan tetap hitam selamanya.
+      raiseShield(1500)
       oskComboCompleted = _0x3a2.ctrlKey
       clearWinWatch()
       if (!_0x3a2.ctrlKey) {
@@ -398,6 +400,9 @@ export function startShortcutBlocker(_0x3a0) {
 
   window['\x61\x64\x64\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6b\x65\x79\x64\x6f\x77\x6e', _0x3a1, { capture: !0 })
   window.addEventListener('keyup', handleWinKeyUp, { capture: true })
+  // Kembali ke jendela ujian → pastikan layar tidak tertinggal hitam
+  const onFocusBack = () => lowerShield()
+  window.addEventListener('focus', onFocusBack)
   window['\x61\x64\x64\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6d\x6f\x75\x73\x65\x64\x6f\x77\x6e', _0x3ab, { capture: !0 })
   window['\x61\x64\x64\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6d\x6f\x75\x73\x65\x75\x70', _0x3ab, { capture: !0 })
   window['\x61\x64\x64\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x61\x75\x78\x63\x6c\x69\x63\x6b', _0x3ab, { capture: !0 })
@@ -416,6 +421,7 @@ export function startShortcutBlocker(_0x3a0) {
     }
     window['\x72\x65\x6d\x6f\x76\x65\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6b\x65\x79\x64\x6f\x77\x6e', _0x3a1, { capture: !0 })
     window.removeEventListener('keyup', handleWinKeyUp, { capture: true })
+    window.removeEventListener('focus', onFocusBack)
     window['\x72\x65\x6d\x6f\x76\x65\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6d\x6f\x75\x73\x65\x64\x6f\x77\x6e', _0x3ab, { capture: !0 })
     window['\x72\x65\x6d\x6f\x76\x65\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x6d\x6f\x75\x73\x65\x75\x70', _0x3ab, { capture: !0 })
     window['\x72\x65\x6d\x6f\x76\x65\x45\x76\x65\x6e\x74\x4c\x69\x73\x74\x65\x6e\x65\x72']('\x61\x75\x78\x63\x6c\x69\x63\x6b', _0x3ab, { capture: !0 })
