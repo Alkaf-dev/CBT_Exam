@@ -970,10 +970,18 @@ function DaftarUjian() {
   const canActivate = userData?.role === 'super_admin'
 
   const loadData = async () => {
-    const [resExams, resMaster] = await Promise.all([
-      apiRequest('/exams/manage.php'),
-      apiRequest('/academic/master.php'),
-    ])
+    let resExams
+    let resMaster
+    try {
+      ;[resExams, resMaster] = await Promise.all([
+        apiRequest('/exams/manage.php'),
+        apiRequest('/academic/master.php'),
+      ])
+    } catch (err) {
+      // Jangan diam-diam tampil kosong: beri tahu bahwa data gagal dimuat
+      setNotice(`Gagal memuat daftar ujian: ${err?.message || 'kesalahan server'}. Coba muat ulang halaman.`)
+      return
+    }
     setExams(resExams.data || [])
     setSubjects(resMaster.data?.subjects || [])
     setClasses(resMaster.data?.classes || [])
