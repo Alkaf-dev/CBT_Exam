@@ -32,6 +32,8 @@ if (!$examRow) {
 }
 
 if ($httpMethod === 'GET') {
+    // Sesi yang waktunya habis tetapi belum dikirim santri ikut masuk daftar koreksi
+    finalizeExpiredSessions(db());
     $qs = db()->prepare("SELECT q.*, " . MANUAL_SQL . " AS manual FROM questions q
         WHERE q.exam_id = ? AND q.tipe IN ('esai','isian') ORDER BY q.urutan, q.id");
     $qs->execute([$examId]);

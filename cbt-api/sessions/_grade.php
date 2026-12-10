@@ -301,3 +301,56 @@ function recomputeResult(PDO $pdo, int $sessionId, bool $markGraded = true): voi
         $pdo->prepare("UPDATE exam_sessions SET status = 'graded' WHERE id = ?")->execute([$sessionId]);
     }
 }
+
+/**
+ * Kirim & nilai otomatis sesi yang waktunya sudah habis tetapi belum dikirim santri
+ * (tab ditutup, HP mati, koneksi putus), memakai jawaban yang sudah tersimpan di server.
+ * Diberi jeda $graceSeconds setelah batas waktu agar pengiriman dari perangkat santri
+ * (yang membawa jawaban terakhir) didahulukan. Dijalankan paling sering sekali per menit.
+ */
+function finalizeExpiredSessions(PDO $pdo, int $graceSeconds = 180): int
+{
+    $stamp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'cbt_finalize_' . hash('sha256', __DIR__) . '.ts';
+    if (is_file($stamp) && time() - (int) @filemtime($stamp) < 60) {
+        return 0;
+    }
+    @touch($stamp);
+
+    try {
+        $rows = $pdo->query("SELECT s.id, s.started_at, s.extra_seconds, e.durasi, e.tanggal, e.jam_mulai, e.jam_selesai
+                             FROM exam_sessions s JOIN exams e ON e.id = s.exam_id
+                             WHERE s.status = 'in_progress'")->fetchAll();
+    } catch (Throwable $e) {
+        error_log('CBT finalize query error: ' . $e->getMessage());
+        return 0;
+    }
+
+    $done = 0;
+    foreach ($rows as $r) {
+        $deadline = sessionDeadline($r, $r);
+        if (time() < $deadline + $graceSeconds) {
+            continue;
+        }
+        try {
+            inTransactionWithRetry($pdo, function (PDO $pdo) use ($r, $deadline) {
+                // Kunci sesi & pastikan belum dikirim oleh santri di saat yang sama
+                $lock = $pdo->prepare("SELECT status FROM exam_sessions WHERE id = ? FOR UPDATE");
+                $lock->execute([(int) $r['id']]);
+                if ($lock->fetchColumn() !== 'in_progress') {
+                    return;
+                }
+                // Waktu kirim dicatat = batas waktu ujian, bukan saat dinilai otomatis
+                $pdo->prepare('UPDATE exam_sessions SET submitted_at = ? WHERE id = ? AND submitted_at IS NULL')
+                    ->execute([date('Y-m-d H:i:s', $deadline), (int) $r['id']]);
+                gradeSession($pdo, (int) $r['id']);
+            });
+            $done++;
+        } catch (Throwable $e) {
+            error_log('CBT finalize session ' . $r['id'] . ' error: ' . $e->getMessage());
+        }
+    }
+    if ($done > 0) {
+        error_log("CBT: $done sesi yang waktunya habis dikirim otomatis");
+    }
+    return $done;
+}

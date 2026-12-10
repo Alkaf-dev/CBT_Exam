@@ -73,6 +73,10 @@ function mapResultRow(array $r): array
 }
 
 if ($method === 'GET') {
+    if (isStaff($user)) {
+        // Sesi yang waktunya habis tetapi belum dikirim santri → kirim & nilai otomatis
+        finalizeExpiredSessions(db());
+    }
     $sessionId = isset($_GET['session_id']) ? (int) $_GET['session_id'] : 0;
 
     if ($sessionId > 0) {

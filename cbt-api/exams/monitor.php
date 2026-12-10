@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../_bootstrap.php';
+require __DIR__ . '/../sessions/_grade.php';
 
 $user = requireAdmin();
 $httpMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -98,6 +99,9 @@ if ($httpMethod === 'POST') {
 }
 
 method('GET');
+
+// Sesi yang waktunya habis tetapi belum dikirim santri → kirim & nilai otomatis
+finalizeExpiredSessions(db());
 
 /**
  * Baris pemantauan untuk satu ujian (opsional hanya satu kelas).

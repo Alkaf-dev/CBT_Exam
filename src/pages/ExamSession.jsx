@@ -567,6 +567,16 @@ export default function ExamSession() {
     }
   }
 
+  // Waktu habis → jawaban dikirim otomatis tanpa menunggu santri menekan tombol.
+  // Bila gagal (sinyal/server sibuk), dicoba lagi tiap 10 detik. Jika perangkat mati / tab
+  // ditutup, server tetap mengirim & menilai sesi ini otomatis beberapa menit kemudian.
+  useEffect(() => {
+    if (isAdminPreview || phase !== 'ready' || !sessionId || timeLeft > 0 || isOffline) return
+    const t = setTimeout(() => handleFinishExam(), submitError ? 10000 : 0)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeLeft, phase, sessionId, isOffline, submitError, isAdminPreview])
+
   // Ref container pagination (scroll wheel → horizontal)
   const paginationRef = useRef(null)
 
@@ -868,14 +878,20 @@ export default function ExamSession() {
           <div role="alertdialog" aria-modal="true" aria-labelledby="judul-kirim" className="w-full max-w-md rounded-2xl bg-primary p-6 text-center animate-fade-in">
             {isSubmitting ? (
               <>
-                <h2 id="judul-kirim" className="text-lg font-bold text-ink">Mengirim jawaban...</h2>
+                <h2 id="judul-kirim" className="text-lg font-bold text-ink">
+                  {timeLeft > 0 ? 'Mengirim jawaban...' : 'Waktu habis — mengirim jawaban...'}
+                </h2>
                 <p className="mt-1 text-sm text-th-grey">Mohon tunggu dan jangan tutup halaman ini.</p>
               </>
             ) : (
               <>
                 <h2 id="judul-kirim" className="text-lg font-bold text-ink">Jawaban belum terkirim</h2>
                 <p className="mt-1 text-sm text-th-grey">{submitError}</p>
-                <p className="mt-2 text-xs text-th-grey">Jawaban Anda tetap tersimpan. Tetap di layar penuh, lalu tekan Kirim Ulang.</p>
+                <p className="mt-2 text-xs text-th-grey">
+                  {timeLeft > 0
+                    ? 'Jawaban Anda tetap tersimpan. Tetap di layar penuh, lalu tekan Kirim Ulang.'
+                    : 'Waktu habis. Jawaban Anda tetap tersimpan dan akan dikirim ulang otomatis dalam beberapa detik.'}
+                </p>
                 <div className="mt-5 flex gap-2">
                   <ButtonUni
                     type="button"
