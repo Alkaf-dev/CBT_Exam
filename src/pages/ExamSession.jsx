@@ -75,6 +75,11 @@ export default function ExamSession() {
   const isPunishingRef = useRef(false)
   // true selama/sesudah submit: pengawas tidak boleh menghukum ujian yang sedang/sudah dikirim
   const isSubmittingRef = useRef(false)
+  // true sejak santri menekan Submit sampai memilih "Kembali ke Soal". Selama itu pelanggaran
+  // tidak men-suspend (mis. santri pindah aplikasi untuk membetulkan WiFi saat kirim gagal);
+  // sebagai gantinya santri tidak boleh kembali mengubah jawaban, hanya bisa Kirim Ulang.
+  const submitPendingRef = useRef(false)
+  const [submitLocked, setSubmitLocked] = useState(false)
   const localBackupKey = `cbt_backup_exam_${id}_user_${userData?.id || 'guest'}`
 
   const saveLocalBackup = (nextAnswers, activeSessId = sessionId) => {
@@ -159,6 +164,10 @@ export default function ExamSession() {
   // Eksekusi hukuman seketika: Submit Ujian + Suspend Akun + Lempar ke /suspended
   const triggerViolationSuspend = async (type, description) => {
     if (!isGuardActive() || isAdminPreview || !sessionId || isPunishingRef.current || isSubmittingRef.current) return
+    if (submitPendingRef.current) {
+      setSubmitLocked(true)
+      return
+    }
     isPunishingRef.current = true
     clearLocalBackup()
     localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
@@ -519,6 +528,7 @@ export default function ExamSession() {
     }
 
     isSubmittingRef.current = true
+    submitPendingRef.current = true
     setSubmitError('')
     setIsSubmitting(true)
     // Simpan tertunda tidak diperlukan lagi: semua jawaban ikut dikirim bersama submit
@@ -568,14 +578,23 @@ export default function ExamSession() {
   }
 
   // Waktu habis → jawaban dikirim otomatis tanpa menunggu santri menekan tombol.
-  // Bila gagal (sinyal/server sibuk), dicoba lagi tiap 10 detik. Jika perangkat mati / tab
-  // ditutup, server tetap mengirim & menilai sesi ini otomatis beberapa menit kemudian.
+  // Kirim gagal (sinyal/server sibuk) → dicoba lagi otomatis tiap 10 detik. Jika perangkat mati /
+  // tab ditutup, server tetap mengirim & menilai sesi ini otomatis beberapa menit kemudian.
   useEffect(() => {
-    if (isAdminPreview || phase !== 'ready' || !sessionId || timeLeft > 0 || isOffline) return
-    const t = setTimeout(() => handleFinishExam(), submitError ? 10000 : 0)
+    if (isAdminPreview || phase !== 'ready' || !sessionId || isOffline || timeLeft > 0 || submitError) return
+    const t = setTimeout(() => handleFinishExam(), 0)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft, phase, sessionId, isOffline, submitError, isAdminPreview])
+
+  // Kirim ulang otomatis (sengaja tidak bergantung pada timeLeft, yang berubah tiap detik
+  // dan akan terus mereset jeda ini)
+  useEffect(() => {
+    if (isAdminPreview || phase !== 'ready' || !sessionId || isOffline || !submitError) return
+    const t = setTimeout(() => handleFinishExam(), 10000)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, sessionId, isOffline, submitError, isAdminPreview])
 
   // Ref container pagination (scroll wheel → horizontal)
   const paginationRef = useRef(null)
@@ -889,17 +908,22 @@ export default function ExamSession() {
                 <p className="mt-1 text-sm text-th-grey">{submitError}</p>
                 <p className="mt-2 text-xs text-th-grey">
                   {timeLeft > 0
-                    ? 'Jawaban Anda tetap tersimpan. Tetap di layar penuh, lalu tekan Kirim Ulang.'
+                    ? 'Jawaban Anda tetap tersimpan dan akan dikirim ulang otomatis dalam beberapa detik.'
                     : 'Waktu habis. Jawaban Anda tetap tersimpan dan akan dikirim ulang otomatis dalam beberapa detik.'}
                 </p>
                 <div className="mt-5 flex gap-2">
-                  <ButtonUni
-                    type="button"
-                    onClick={() => setSubmitError('')}
-                    className="flex-1 rounded-lg border-[1.2px] border-line bg-primary py-3 font-semibold text-th-grey"
-                  >
-                    Kembali ke Soal
-                  </ButtonUni>
+                  {timeLeft > 0 && !submitLocked && (
+                    <ButtonUni
+                      type="button"
+                      onClick={() => {
+                        submitPendingRef.current = false
+                        setSubmitError('')
+                      }}
+                      className="flex-1 rounded-lg border-[1.2px] border-line bg-primary py-3 font-semibold text-th-grey"
+                    >
+                      Kembali ke Soal
+                    </ButtonUni>
+                  )}
                   <ButtonUni type="button" onClick={handleFinishExam} className="flex-[2] rounded-lg py-3 font-bold">
                     Kirim Ulang
                   </ButtonUni>
