@@ -553,13 +553,14 @@ export default function ExamSession() {
           await apiRequest('/sessions/submit.php', {
             method: 'POST',
             body: { session_id: sessionId, answers: finalAnswers },
+            timeoutMs: 45000,
           })
           lastErr = null
           break
         } catch (e) {
           lastErr = e
           // Kesalahan yang pasti (bukan server sibuk/koneksi) tidak perlu diulang
-          if (e?.status && e.status < 500 && e.status !== 429 && e.status !== 408) break
+          if (e?.status && e.status < 500 && e.status !== 429 && e.status !== 408 && !e.invalidResponse) break
         }
       }
       if (lastErr) throw lastErr

@@ -67,7 +67,7 @@ function ImportSantriDialog({ classes, onClose, onImported }) {
         return
       }
       setRows(parsed)
-      const res = await apiRequest('/users/import.php', { method: 'POST', body: { rows: parsed, dry_run: true } })
+      const res = await apiRequest('/users/import.php', { method: 'POST', body: { rows: parsed, dry_run: true }, timeoutMs: 0 })
       setCheck(res.data)
     } catch (err) {
       setError(err.message || 'File tidak dapat dibaca.')
@@ -81,7 +81,7 @@ function ImportSantriDialog({ classes, onClose, onImported }) {
     setBusy(true)
     setError('')
     try {
-      const res = await apiRequest('/users/import.php', { method: 'POST', body: { rows } })
+      const res = await apiRequest('/users/import.php', { method: 'POST', body: { rows }, timeoutMs: 0 })
       setCheck(res.data)
       setDone(true)
       onImported(res.message)
