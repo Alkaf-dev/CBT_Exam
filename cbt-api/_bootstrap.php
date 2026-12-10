@@ -631,7 +631,7 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 /**
  * Apakah teks (nama mapel / judul ujian) menunjukkan mapel IT?
@@ -772,6 +772,13 @@ function ensureSchema(PDO $pdo, string $dbName): void
         $moved = assignItExams($pdo);
         if ($moved > 0) {
             error_log("CBT schema v7: $moved ujian dipindahkan ke mapel IT");
+        }
+        // v8: indeks pelanggaran per santri (dipakai /auth/me.php & Pantau Ujian; tanpa indeks
+        // tabel dipindai penuh di setiap request santri)
+        $hasIdx = $pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()
+                               AND TABLE_NAME = 'exam_violations' AND INDEX_NAME = 'idx_violations_student_exam'")->fetchColumn();
+        if ((int) $hasIdx === 0) {
+            $pdo->exec('ALTER TABLE exam_violations ADD KEY idx_violations_student_exam (student_id, exam_id)');
         }
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {

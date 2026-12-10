@@ -11,20 +11,17 @@ function RequireAuth() {
   const checkAuth = useCBTStore((state) => state.checkAuth)
   const location = useLocation()
 
-  useEffect(() => {
-    const heartbeat = setInterval(() => {
-      apiRequest('/auth/me.php').catch(() => {})
-    }, 20000)
-    return () => clearInterval(heartbeat)
-  }, [])
-
+  // Satu ping status online + penjaga sesi tiap 30 detik (status "online" berlaku 90 detik,
+  // dan server hanya mencatat aktivitas paling cepat tiap 30 detik). Ping lebih sering hanya
+  // membebani server saat ratusan santri ujian bersamaan.
   useEffect(() => {
     const baseUrl = import.meta.env.VITE_API_BASE_URL || '/cbt-api'
 
-    const pingOnline = () => {
-      if (document.visibilityState === 'visible') {
-        apiRequest('/auth/me.php').catch(() => {})
-      }
+    const ping = () => {
+      apiRequest('/auth/me.php').catch(() => {})
+    }
+    const pingWhenVisible = () => {
+      if (document.visibilityState === 'visible') ping()
     }
 
     const markOffline = () => {
@@ -33,16 +30,16 @@ function RequireAuth() {
       }
     }
 
-    pingOnline()
-    const interval = setInterval(pingOnline, 5000)
+    pingWhenVisible()
+    const interval = setInterval(ping, 30000)
 
-    document.addEventListener('visibilitychange', pingOnline)
+    document.addEventListener('visibilitychange', pingWhenVisible)
     window.addEventListener('pagehide', markOffline)
     window.addEventListener('beforeunload', markOffline)
 
     return () => {
       clearInterval(interval)
-      document.removeEventListener('visibilitychange', pingOnline)
+      document.removeEventListener('visibilitychange', pingWhenVisible)
       window.removeEventListener('pagehide', markOffline)
       window.removeEventListener('beforeunload', markOffline)
     }

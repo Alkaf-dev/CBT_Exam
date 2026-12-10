@@ -239,9 +239,11 @@ function DataSiswa({ mode = 'overview' }) {
       await fetchData()
     }
     init()
+    // Muat ulang tiap 30 detik, hanya saat tab ini sedang dilihat (data santri & seluruh nilai
+    // cukup besar; dimuat tiap 3 detik terlalu membebani server saat ujian berlangsung)
     const interval = setInterval(() => {
-      fetchData()
-    }, 3000)
+      if (document.visibilityState === 'visible') fetchData()
+    }, 30000)
     return () => clearInterval(interval)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSuperAdmin])
