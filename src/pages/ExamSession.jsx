@@ -225,7 +225,7 @@ export default function ExamSession() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       requestStrictFullscreen()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [phase, isAdminPreview, isFullscreenConfirmed])
 
   // Pengawas aktif setelah santri berada di dalam mode Fullscreen

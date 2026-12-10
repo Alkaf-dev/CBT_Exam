@@ -1,8 +1,9 @@
 import { twMerge } from 'tailwind-merge'
 
-function CardUni({ children, className = '' }) {
+function CardUni({ children, className = '', ...rest }) {
   return (
     <div
+      {...rest}
       className={twMerge(
         `
           flex h-38 flex-col

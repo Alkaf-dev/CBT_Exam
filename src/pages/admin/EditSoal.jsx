@@ -349,7 +349,12 @@
   
     useEffect(() => {
       const init = async () => {
-        await loadExamData()
+        try {
+          await loadExamData()
+        } catch (err) {
+          // Mis. guru membuka tautan ujian milik guru lain: tampilkan alasannya, jangan macet di "Memuat..."
+          setExamMeta((m) => ({ ...m, title: 'Ujian tidak dapat dibuka', subtitle: err.message || 'Gagal memuat ujian.' }))
+        }
       }
       init()
       // eslint-disable-next-line react-hooks/exhaustive-deps
