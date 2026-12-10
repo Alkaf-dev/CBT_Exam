@@ -48,6 +48,31 @@ if ($httpMethod === 'POST') {
         $ss = db()->prepare('SELECT * FROM exam_sessions WHERE exam_id = ? AND student_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE');
         $ss->execute([$examId, $studentId]);
         $session = $ss->fetch();
+        if ($action === 'open_late') {
+            // Ujian susulan: santri yang belum pernah mengerjakan diberi sesi baru. Waktunya baru
+            // berjalan saat santri masuk (remaining_seconds NULL = belum pernah masuk; lihat
+            // activateResumeTime), sehingga bisa dikerjakan walau jadwal ujian sudah lewat.
+            if ($session) {
+                fail('Santri ini sudah memulai ujian. Gunakan "Buka lagi" atau "Waktu".', 409);
+            }
+            if (!examIsForStudent($examId, $studentId)) {
+                fail('Ujian ini bukan untuk kelas santri tersebut.', 409);
+            }
+            $unsuspend = $student['status'] === 'suspended';
+            if ($unsuspend && !canManageUser($user, (int) $student['user_id'])) {
+                fail('Akun santri ini sedang disuspend. Minta Admin mengaktifkannya terlebih dahulu.', 403);
+            }
+            db()->prepare('SELECT id FROM exams WHERE id = ? FOR UPDATE')->execute([$examId]);
+            db()->prepare("INSERT INTO exam_sessions (exam_id, student_id, started_at, remaining_seconds, resume_seconds, status)
+                           VALUES (?, ?, NOW(), NULL, ?, 'in_progress')")->execute([$examId, $studentId, $menit * 60]);
+            $sid = (int) db()->lastInsertId();
+            if ($unsuspend) {
+                db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ?")->execute([(int) $student['user_id']]);
+            }
+            db()->commit();
+            auditLog('session_open_late', 'Membuka ujian susulan untuk ' . $student['nama_lengkap'] . ' (ujian #' . $examId . ', ' . $menit . ' menit)', 'session', $sid);
+            ok(['sisa_detik' => $menit * 60], 'Ujian susulan dibuka. Waktu ' . $menit . ' menit mulai berjalan saat santri masuk ke ujian.');
+        }
         if (!$session) {
             fail('Santri ini belum memulai ujian.', 409);
         }
@@ -222,6 +247,8 @@ function examInfo(array $exam, int $totalSoal): array
  * Ujian aktif yang belum lewat jam selesai (dan boleh diakses user), beserta kelas tujuannya.
  * Kelas kosong = ujian untuk semua kelas.
  */
+const MONITOR_ENDED_DAYS = 7;
+
 function liveExams(array $user): array
 {
     $now = time();
@@ -230,7 +257,9 @@ function liveExams(array $user): array
     $out = [];
     foreach ($list as $e) {
         $w = examWindow($e);
-        if ($w !== null && $w[1] < $now) {
+        // Ujian yang sudah berakhir tetap ditampilkan selama 7 hari, agar santri yang belum
+        // ikut / belum lengkap masih bisa dibukakan ujian susulan
+        if ($w !== null && $w[1] < $now - MONITOR_ENDED_DAYS * 86400) {
             continue;
         }
         if (!canManageExam($user, (int) $e['id'])) {
@@ -261,6 +290,8 @@ if ($examId <= 0 && $classId <= 0) {
             'name' => $c['name'],
             'jumlah_ujian' => count($ujian),
             'sudah_mulai' => count(array_filter($ujian, fn($e) => ($w = examWindow($e)) === null || $w[0] <= time())) > 0,
+            'berlangsung' => count(array_filter($ujian, fn($e) => ($w = examWindow($e)) === null || ($w[0] <= time() && $w[1] >= time()))) > 0,
+            'semua_berakhir' => count(array_filter($ujian, fn($e) => ($w = examWindow($e)) === null || $w[1] >= time())) === 0,
             'mapel' => array_values(array_unique(array_map(fn($e) => $e['mapel'] ?: $e['judul'], $ujian))),
         ];
     }
@@ -282,6 +313,7 @@ if ($classId > 0) {
     // Satu baris per santri: ujian yang paling perlu diperhatikan
     $prio = ['tersuspend' => 4, 'mengerjakan' => 3, 'selesai' => 2, 'belum_mulai' => 1];
     $belumUjian = []; // student_id => mapel ujian (yang sudah dimulai) yang belum ia kerjakan
+    $semua = []; // semua baris santri × ujian (untuk tampilan per ujian)
     foreach ($ujian as $e) {
         $totalSoal = (int) db()->query('SELECT COUNT(*) FROM questions WHERE exam_id = ' . (int) $e['id'])->fetchColumn();
         $info = examInfo($e, $totalSoal);
@@ -291,12 +323,14 @@ if ($classId > 0) {
             $it['mapel'] = $e['mapel'] ?: $e['judul'];
             $it['total_soal'] = $totalSoal;
             $sid = $it['student_id'];
+            $semua[] = $it;
             $cur = $perStudent[$sid] ?? null;
             if ($it['status'] === 'belum_mulai' && !$info['belum_mulai']) {
                 $belumUjian[$sid][] = $it['mapel'];
             }
-            // "Belum mulai" untuk ujian yang jadwalnya belum tiba tidak menggeser ujian lain.
-            $p = $prio[$it['status']];
+            // Ujian yang sedang berlangsung didahulukan, lalu yang sudah berakhir; "belum mulai"
+            // untuk ujian yang jadwalnya belum tiba tidak menggeser ujian lain.
+            $p = $prio[$it['status']] + ($info['berakhir'] ? 10 : 20);
             if ($it['status'] === 'belum_mulai' && $info['belum_mulai']) {
                 $p = 0;
             }
@@ -321,6 +355,7 @@ if ($classId > 0) {
         'ujian' => $exams,
         'ringkasan' => $ringkas,
         'santri' => $santri,
+        'semua' => $semua,
     ]);
 }
 

@@ -279,6 +279,27 @@ try {
     check('Sisa waktu sesi santri lain tidak bisa dibaca', $st === 403, "status $st");
     gradeSession($pdo, $sessionId); // kembalikan ke keadaan "sudah dikumpulkan"
 
+    // Ujian susulan: santri belum ikut ujian yang jadwalnya sudah lewat
+    $examEnded = $mkExam('Ujian sudah berakhir', 'aktif', $classA, '-3 hours', '-2 hours');
+    [$st, $res] = http('GET', "$base/exams/monitor.php?class_id=$monClass", null, $a);
+    $rowEnded = array_values(array_filter($res['data']['semua'] ?? [], fn($r) => (int) $r['exam_id'] === $examEnded && (int) $r['student_id'] === $studentId))[0] ?? [];
+    check('Pantau per kelas tetap menampilkan ujian yang sudah berakhir', $st === 200 && ($rowEnded['status'] ?? '') === 'belum_mulai' && ($rowEnded['berakhir'] ?? false) === true, "status $st");
+    [$st] = http('POST', "$base/sessions/start.php", ['exam_id' => $examEnded], $s);
+    check('Santri tidak bisa memulai ujian yang jadwalnya sudah lewat', $st === 403, "status $st");
+    [$st] = http('POST', "$base/exams/monitor.php", ['action' => 'open_late', 'exam_id' => $examEnded, 'student_id' => $studentId, 'menit' => 20], $s);
+    check('Santri tidak bisa membuka ujian susulan', $st === 403, "status $st");
+    [$st] = http('POST', "$base/exams/monitor.php", ['action' => 'open_late', 'exam_id' => $examEnded, 'student_id' => $studentId, 'menit' => 20], $a);
+    [$st2] = http('POST', "$base/exams/monitor.php", ['action' => 'open_late', 'exam_id' => $examEnded, 'student_id' => $studentId, 'menit' => 20], $a);
+    check('Buka ujian susulan berhasil, tidak bisa dua kali', $st === 200 && $st2 === 409, "status $st/$st2");
+    sleep(2);
+    [$st, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examEnded], $s);
+    $lateSid = (int) ($res['data']['session_id'] ?? 0);
+    check('Ujian susulan: waktu 20 menit penuh mulai saat santri masuk', $st === 200 && abs(($res['data']['remaining_seconds'] ?? 0) - 1200) <= 3, "status $st, sisa " . ($res['data']['remaining_seconds'] ?? '-'));
+    [$st, $res] = http('GET', "$base/sessions/time.php?session_id=$lateSid", null, $s);
+    check('Ujian susulan: sisa waktu tetap setelah masuk', $st === 200 && abs(($res['data']['remaining_seconds'] ?? 0) - 1200) <= 3, "status $st, sisa " . ($res['data']['remaining_seconds'] ?? '-'));
+    [$st] = http('GET', "$base/exams/questions.php?exam_id=$examEnded", null, $s);
+    check('Ujian susulan: santri bisa membuka soalnya', $st === 200, "status $st");
+
     [$st] = http('POST', "$base/exams/manage.php", ['action' => 'duplicate', 'id' => $examOpen], $g);
     check('Guru tidak bisa menduplikat ujian milik orang lain', $st === 403, "status $st");
     [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'duplicate', 'id' => $examOpen, 'class_ids' => [$classB], 'tipe' => 'SAS'], $a);

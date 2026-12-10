@@ -38,8 +38,10 @@ const formatSisa = (detik) => {
 
 // Dialog kecil: pilih berapa menit tambahan (untuk "Tambah waktu" atau "Buka lagi")
 function TimeDialog({ target, onClose, onConfirm, busy }) {
-  const [menit, setMenit] = useState(10)
-  const reopen = target.action === 'reopen'
+  const susulan = target.action === 'open_late'
+  const [menit, setMenit] = useState(susulan && target.durasi > 0 ? Math.min(180, target.durasi) : 10)
+  const reopen = target.action === 'reopen' || susulan
+  const pilihan = [...new Set([5, 10, 15, 30, ...(susulan && target.durasi > 0 ? [Math.min(180, target.durasi)] : [])])].sort((a, b) => a - b)
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="judul-waktu" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-4" onClick={onClose}>
       <form
@@ -50,16 +52,18 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
         }}
         className="flex w-full max-w-md flex-col gap-4 rounded-2xl bg-primary p-6 shadow-xl"
       >
-        <h2 id="judul-waktu" className="text-xl font-semibold">{reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
+        <h2 id="judul-waktu" className="text-xl font-semibold">{susulan ? 'Buka ujian susulan' : reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
         <p className="text-sm text-th-grey">
-          {reopen
+          {susulan
+            ? <><b className="text-ink">{target.row.nama}</b> belum mengerjakan <b className="text-ink">{target.row.mapel}</b>. Ujian dibuka khusus untuknya walau jadwal sudah lewat. Waktu mengerjakan baru mulai berjalan saat santri masuk ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
+            : reopen
             ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban yang sudah ada tetap tersimpan, nilainya dihitung ulang setelah dikumpulkan kembali. Waktu mengerjakan baru mulai berjalan saat santri masuk lagi ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
             : <>Sisa waktu <b className="text-ink">{target.row.nama}</b> ditambah. Layar santri ikut diperbarui dalam ±30 detik.</>}
         </p>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-sm text-th-grey">{reopen ? 'Waktu mengerjakan' : 'Tambahan'}</legend>
           <div className="flex flex-wrap gap-2">
-            {[5, 10, 15, 30].map((m) => (
+            {pilihan.map((m) => (
               <button
                 key={m}
                 type="button"
@@ -86,7 +90,7 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-10 cursor-pointer rounded-xl border border-line px-4 text-sm text-th-grey hover:bg-page">Batal</button>
           <button type="submit" disabled={busy} className="h-10 cursor-pointer rounded-xl border border-th-blue-dark bg-th-blue px-4 text-sm font-semibold text-th-blue-darker hover:brightness-95 disabled:cursor-wait disabled:opacity-50">
-            {busy ? 'Memproses...' : reopen ? `Buka lagi ${menit} menit` : `Tambah ${menit} menit`}
+            {busy ? 'Memproses...' : susulan ? `Buka ${menit} menit` : reopen ? `Buka lagi ${menit} menit` : `Tambah ${menit} menit`}
           </button>
         </div>
       </form>
@@ -104,7 +108,8 @@ function PantauUjian() {
   const [updatedAt, setUpdatedAt] = useState(null)
   const [busyId, setBusyId] = useState(null)
   const [notice, setNotice] = useState('')
-  const [timeTarget, setTimeTarget] = useState(null) // { row, action: 'add_time' | 'reopen' }
+  const [timeTarget, setTimeTarget] = useState(null) // { row, action: 'add_time' | 'reopen' | 'open_late' }
+  const [examFilter, setExamFilter] = useState(null) // id ujian yang dipilih di mode per kelas
 
   // Dipantau per kelas; ?exam= (tautan dari Daftar Ujian / Dashboard) tetap didukung
   const classId = Number(searchParams.get('kelas')) || null
@@ -120,8 +125,8 @@ function PantauUjian() {
   // Pilih otomatis kelas yang ujiannya sudah dimulai; bila belum ada, kelas pertama
   useEffect(() => {
     if (!classId && !examId && kelasList?.length > 0) {
-      const started = kelasList.find((k) => k.sudah_mulai)
-      setSearchParams({ kelas: String((started || kelasList[0]).id) }, { replace: true })
+      const pilih = kelasList.find((k) => k.berlangsung) || kelasList.find((k) => k.sudah_mulai) || kelasList[0]
+      setSearchParams({ kelas: String(pilih.id) }, { replace: true })
     }
   }, [classId, examId, kelasList, setSearchParams])
 
@@ -183,18 +188,33 @@ function PantauUjian() {
     }
   }
 
+  // Mode per kelas: satu baris per santri, atau semua santri pada satu ujian bila kartunya dipilih
+  const examSelected = classId && examFilter && (data?.ujian || []).some((u) => u.id === examFilter) ? examFilter : null
+  const source = useMemo(
+    () => (examSelected ? (data?.semua || []).filter((r) => r.exam_id === examSelected) : data?.santri || []),
+    [data, examSelected],
+  )
+  const belumLengkap = (r) => r.status === 'selesai' && r.total_soal > 0 && r.terjawab < r.total_soal
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return (data?.santri || [])
-      .filter((r) => statusFilter === 'semua' || r.status === statusFilter)
+    return source
+      .filter((r) => statusFilter === 'semua' || (statusFilter === 'belum_lengkap' ? belumLengkap(r) : r.status === statusFilter))
       .filter((r) => !q || r.nama.toLowerCase().includes(q) || String(r.nis || '').includes(q))
       .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.nama.localeCompare(b.nama))
-  }, [data, search, statusFilter])
+  }, [source, search, statusFilter])
 
-  const ringkas = data?.ringkasan || {}
-  const total = (data?.santri || []).length
+  const ringkas = useMemo(() => {
+    const out = { belum_mulai: 0, mengerjakan: 0, selesai: 0, tersuspend: 0, belum_lengkap: 0 }
+    source.forEach((r) => {
+      out[r.status] = (out[r.status] || 0) + 1
+      if (belumLengkap(r)) out.belum_lengkap++
+    })
+    return out
+  }, [source])
+  const total = source.length
   const ujian = data?.ujian || []
-  const multiUjian = ujian.length > 1
+  const multiUjian = ujian.length > 1 && !examSelected
   const options = kelasList || []
   const actionClass = 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-primary px-3 text-xs font-medium text-th-grey hover:bg-page'
 
@@ -213,6 +233,7 @@ function PantauUjian() {
             value={classId || ''}
             onChange={(e) => {
               setStatusFilter('semua')
+              setExamFilter(null)
               setSearchParams({ kelas: e.target.value })
             }}
             className="h-11 min-w-56 cursor-pointer rounded-xl border-[1.2px] border-line bg-primary px-3 text-sm text-ink outline-none focus:border-th-grey"
@@ -220,7 +241,7 @@ function PantauUjian() {
             {!classId && <option value="">{examId ? 'Pilih kelas…' : 'Pilih kelas'}</option>}
             {options.map((k) => (
               <option key={k.id} value={k.id}>
-                Kelas {k.name}{!k.sudah_mulai ? ' (belum mulai)' : ''}
+                Kelas {k.name}{!k.sudah_mulai ? ' (belum mulai)' : k.semua_berakhir ? ' (sudah berakhir)' : ''}
               </option>
             ))}
           </select>
@@ -233,7 +254,7 @@ function PantauUjian() {
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-12 text-center text-th-grey">
           <i className="fi fi-rr-screen text-3xl text-th-offgrey" aria-hidden="true" />
           <p className="text-lg font-medium">Tidak ada ujian yang sedang berlangsung</p>
-          <p className="text-sm">Ujian yang sudah diaktivasi dan sedang dalam jadwalnya akan muncul di sini.</p>
+          <p className="text-sm">Ujian yang sudah diaktivasi akan muncul di sini, termasuk yang berakhir dalam 7 hari terakhir.</p>
         </div>
       ) : (
         <div className="flex flex-col gap-6">
@@ -241,11 +262,31 @@ function PantauUjian() {
             ujian.length === 0 ? (
               <p className="text-sm text-th-grey">Tidak ada ujian yang berlangsung untuk kelas ini.</p>
             ) : (
+              <div className="flex flex-col gap-2">
+              {classId && ujian.length > 1 && (
+                <p className="text-sm text-th-grey">
+                  {examSelected
+                    ? <>Menampilkan semua santri pada ujian terpilih. <button type="button" onClick={() => { setExamFilter(null); setStatusFilter('semua') }} className="cursor-pointer font-medium text-th-blue-darker underline">Tampilkan semua ujian</button></>
+                    : 'Klik kartu ujian untuk melihat semua santri pada ujian itu, termasuk yang belum ikut atau jawabannya belum lengkap.'}
+                </p>
+              )}
               <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Ujian kelas ini">
                 {[...ujian].sort(compareJadwal).map((u) => {
                   const st = u.berakhir ? UJIAN_STATUS.berakhir : u.belum_mulai ? UJIAN_STATUS.belum_mulai : UJIAN_STATUS.berlangsung
+                  const clickable = classId && ujian.length > 1
+                  const active = examSelected === u.id
                   return (
-                    <li key={u.id} className="flex flex-col gap-3 rounded-2xl border border-line bg-primary p-4">
+                    <li
+                      key={u.id}
+                      {...(clickable ? {
+                        role: 'button',
+                        tabIndex: 0,
+                        'aria-pressed': active,
+                        onClick: () => { setExamFilter(active ? null : u.id); setStatusFilter('semua') },
+                        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExamFilter(active ? null : u.id); setStatusFilter('semua') } },
+                      } : {})}
+                      className={`flex flex-col gap-3 rounded-2xl border bg-primary p-4 ${clickable ? 'cursor-pointer hover:bg-page' : ''} ${active ? 'border-th-blue-dark ring-2 ring-th-blue' : 'border-line'}`}
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="truncate font-medium text-ink">{u.mapel || u.judul}</p>
@@ -275,11 +316,16 @@ function PantauUjian() {
                   )
                 })}
               </ul>
+              </div>
             )
           )}
 
           <div className="flex flex-wrap gap-2" role="group" aria-label="Saring status santri">
-            {[{ key: 'semua', label: 'Semua', count: total }, ...ORDER.map((k) => ({ key: k, label: STATUS[k].label, count: ringkas[k] || 0, icon: STATUS[k].icon }))].map((c) => {
+            {[
+              { key: 'semua', label: 'Semua', count: total },
+              ...ORDER.map((k) => ({ key: k, label: STATUS[k].label, count: ringkas[k] || 0, icon: STATUS[k].icon })),
+              { key: 'belum_lengkap', label: 'Belum lengkap', count: ringkas.belum_lengkap || 0, icon: 'fi-rr-list-check' },
+            ].map((c) => {
               const active = statusFilter === c.key
               return (
                 <button
@@ -337,7 +383,7 @@ function PantauUjian() {
                     const examAktif = r.exam_aktif
                     const persen = totalSoal > 0 ? Math.min(100, Math.round((r.terjawab / totalSoal) * 100)) : 0
                     return (
-                      <tr key={r.student_id} className="border-t border-line align-middle">
+                      <tr key={`${r.exam_id}-${r.student_id}`} className="border-t border-line align-middle">
                         <td className="px-4 py-3">
                           <p className="font-medium">{r.nama}</p>
                           <p className="text-xs text-th-grey">{[r.nis && `NIS ${r.nis}`, r.kelas && `Kelas ${r.kelas}`].filter(Boolean).join(' · ')}</p>
@@ -363,6 +409,7 @@ function PantauUjian() {
                                 <span className="block h-full rounded-full bg-th-blue-dark" style={{ width: `${persen}%` }} />
                               </span>
                               <span className="tabular-nums">{r.terjawab}/{totalSoal}</span>
+                              {belumLengkap(r) && <span className="text-xs text-th-rose-darker">belum lengkap</span>}
                             </span>
                           )}
                         </td>
@@ -398,7 +445,16 @@ function PantauUjian() {
                               <i className="fi fi-rr-rotate-right" aria-hidden="true" /> Buka lagi
                             </button>
                           )}
-                          {r.status === 'tersuspend' && r.can_manage && (
+                          {examAktif && r.berakhir && !r.session_status && (r.status !== 'tersuspend' || r.can_manage) && (
+                            <button
+                              type="button"
+                              onClick={() => setTimeTarget({ row: r, action: 'open_late', durasi: ujian.find((u) => u.id === r.exam_id)?.durasi || 0 })}
+                              className={actionClass}
+                            >
+                              <i className="fi fi-rr-unlock" aria-hidden="true" /> Buka ujian
+                            </button>
+                          )}
+                          {r.status === 'tersuspend' && r.can_manage && (!r.berakhir || r.session_status) && (
                             <button
                               type="button"
                               disabled={busyId === r.user_id}

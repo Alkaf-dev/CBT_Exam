@@ -678,6 +678,22 @@ function activateResumeTime(array &$session, array $exam): void
     if ($resume <= 0) {
         return;
     }
+    if (array_key_exists('remaining_seconds', $session) && $session['remaining_seconds'] === null) {
+        // Ujian susulan yang dibuka pengawas (lihat exams/monitor.php): santri baru masuk sekarang.
+        // Waktu mulai dicatat sekarang (dimundurkan bila jatahnya lebih pendek dari durasi) agar
+        // batas akhirnya tepat sekarang + jatah, baik jadwal ujian sudah lewat maupun belum.
+        $now = time();
+        $started = $now - max(0, ((int) $exam['durasi']) * 60 - $resume);
+        $session['started_at'] = date('Y-m-d H:i:s', $started);
+        $extra = max(0, $now + $resume - sessionBaseDeadline($session, $exam));
+        db()->prepare('UPDATE exam_sessions SET started_at = ?, remaining_seconds = ?, extra_seconds = ?, resume_seconds = 0
+                       WHERE id = ? AND resume_seconds > 0')
+            ->execute([$session['started_at'], ((int) $exam['durasi']) * 60, $extra, (int) $session['id']]);
+        $session['remaining_seconds'] = ((int) $exam['durasi']) * 60;
+        $session['extra_seconds'] = $extra;
+        $session['resume_seconds'] = 0;
+        return;
+    }
     $newDeadline = max(sessionDeadline($session, $exam), time()) + $resume;
     $extra = max(0, $newDeadline - sessionBaseDeadline($session, $exam));
     db()->prepare('UPDATE exam_sessions SET extra_seconds = ?, resume_seconds = 0 WHERE id = ? AND resume_seconds > 0')
