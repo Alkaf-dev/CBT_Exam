@@ -62,6 +62,10 @@ export default function ExamSession() {
   const textSyncTimers = useRef({})
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [showUnansweredReminder, setShowUnansweredReminder] = useState(false)
+  // Pesan gagal submit ditampilkan DI DALAM halaman (bukan alert): alert() membuat browser keluar
+  // dari layar penuh, yang lalu terdeteksi sebagai pelanggaran dan men-suspend santri.
+  const [submitError, setSubmitError] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [phase, setPhase] = useState('prepare')
   const [timeLeft, setTimeLeft] = useState(3600)
   const [isFullscreenConfirmed, setIsFullscreenConfirmed] = useState(false)
@@ -510,11 +514,13 @@ export default function ExamSession() {
       return
     }
     if (!navigator.onLine) {
-      alert('Koneksi internet sedang terputus. Tunggu hingga koneksi kembali stabil sebelum menekan Submit Ujian.')
+      setSubmitError('Koneksi internet sedang terputus. Tunggu hingga koneksi kembali stabil, lalu tekan Kirim Ulang.')
       return
     }
 
     isSubmittingRef.current = true
+    setSubmitError('')
+    setIsSubmitting(true)
     // Simpan tertunda tidak diperlukan lagi: semua jawaban ikut dikirim bersama submit
     Object.values(textSyncTimers.current).forEach(clearTimeout)
     textSyncTimers.current = {}
@@ -527,10 +533,26 @@ export default function ExamSession() {
           return q ? buildAnswerPayload(q, val) : null
         })
         .filter(Boolean)
-      await apiRequest('/sessions/submit.php', {
-        method: 'POST',
-        body: { session_id: sessionId, answers: finalAnswers },
-      })
+      // Saat satu kelas submit bersamaan server bisa sibuk sesaat: coba ulang otomatis
+      // (aman: server hanya menilai ulang sesi yang sama)
+      const JEDA_ULANG = [0, 2000, 5000]
+      let lastErr = null
+      for (const jeda of JEDA_ULANG) {
+        if (jeda) await new Promise((r) => setTimeout(r, jeda))
+        try {
+          await apiRequest('/sessions/submit.php', {
+            method: 'POST',
+            body: { session_id: sessionId, answers: finalAnswers },
+          })
+          lastErr = null
+          break
+        } catch (e) {
+          lastErr = e
+          // Kesalahan yang pasti (bukan server sibuk/koneksi) tidak perlu diulang
+          if (e?.status && e.status < 500 && e.status !== 429 && e.status !== 408) break
+        }
+      }
+      if (lastErr) throw lastErr
       // Ujian selesai: matikan pengawas agar pindah halaman / keluar fullscreen nanti
       // tidak dianggap pelanggaran yang men-suspend akun.
       setSessionGuard(false)
@@ -540,7 +562,8 @@ export default function ExamSession() {
       transitionNavigate(`/hasil?session_id=${sessionId}&animate=1`)
     } catch (err) {
       isSubmittingRef.current = false
-      alert(err.message || 'Gagal mengirim ujian karena koneksi tidak stabil. Coba klik Submit lagi.')
+      setIsSubmitting(false)
+      setSubmitError(err.message || 'Gagal mengirim ujian karena koneksi tidak stabil.')
     }
   }
 
@@ -837,6 +860,38 @@ export default function ExamSession() {
             </p>
           </footer>
         </>
+      )}
+
+      {/* SEDANG MENGIRIM / GAGAL MENGIRIM — tetap di dalam layar penuh (tanpa alert) */}
+      {(isSubmitting || submitError) && !isAdminPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="judul-kirim" className="w-full max-w-md rounded-2xl bg-primary p-6 text-center animate-fade-in">
+            {isSubmitting ? (
+              <>
+                <h2 id="judul-kirim" className="text-lg font-bold text-ink">Mengirim jawaban...</h2>
+                <p className="mt-1 text-sm text-th-grey">Mohon tunggu dan jangan tutup halaman ini.</p>
+              </>
+            ) : (
+              <>
+                <h2 id="judul-kirim" className="text-lg font-bold text-ink">Jawaban belum terkirim</h2>
+                <p className="mt-1 text-sm text-th-grey">{submitError}</p>
+                <p className="mt-2 text-xs text-th-grey">Jawaban Anda tetap tersimpan. Tetap di layar penuh, lalu tekan Kirim Ulang.</p>
+                <div className="mt-5 flex gap-2">
+                  <ButtonUni
+                    type="button"
+                    onClick={() => setSubmitError('')}
+                    className="flex-1 rounded-lg border-[1.2px] border-line bg-primary py-3 font-semibold text-th-grey"
+                  >
+                    Kembali ke Soal
+                  </ButtonUni>
+                  <ButtonUni type="button" onClick={handleFinishExam} className="flex-[2] rounded-lg py-3 font-bold">
+                    Kirim Ulang
+                  </ButtonUni>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* PENGINGAT: masih ada soal kosong saat menekan Submit */}
