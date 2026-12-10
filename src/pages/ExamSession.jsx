@@ -189,14 +189,16 @@ export default function ExamSession() {
       return
     }
     isPunishingRef.current = true
-    clearLocalBackup()
-    localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
 
     try {
       const res = await apiRequest('/sessions/suspend_and_submit.php', {
         method: 'POST',
         body: { session_id: sessionId, violation_type: type, description },
       })
+      // Backup lokal baru dihapus setelah server menerima: bila permintaan gagal (server/CDN
+      // sibuk, halaman ditutup), jawaban yang belum terkirim tetap ada di perangkat ini.
+      clearLocalBackup()
+      localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
       // Ujian ternyata sudah terkirim sebelumnya: tidak ada hukuman, langsung ke hasil
       if (res?.data?.suspended === false) {
         transitionNavigate(`/hasil?session_id=${sessionId}`)
@@ -404,14 +406,12 @@ export default function ExamSession() {
         })
 
         const activeSessId = resSess.data?.session_id || null
-        const hadWifiIssue = activeSessId && localStorage.getItem(`cbt_wifi_recovery_sess_${activeSessId}`) === '1'
-        const localCached = hadWifiIssue ? getLocalBackup(activeSessId) : {}
-
-        if (!hadWifiIssue) {
-          clearLocalBackup()
-        } else {
-          localStorage.removeItem(`cbt_wifi_recovery_sess_${activeSessId}`)
-        }
+        // Backup lokal untuk sesi yang SAMA selalu dipulihkan: jawaban yang belum sempat terkirim
+        // (server/CDN sibuk, halaman ditutup, sesi login habis) tidak hilang saat ujian dibuka lagi.
+        // getLocalBackup menolak backup milik sesi lain, dan backup di perangkat ini selalu
+        // sama atau lebih baru daripada yang sudah diterima server dari perangkat ini.
+        const localCached = activeSessId ? getLocalBackup(activeSessId) : {}
+        if (activeSessId) localStorage.removeItem(`cbt_wifi_recovery_sess_${activeSessId}`)
 
         const mergedAnswers = { ...restored, ...localCached }
         if (activeSessId && Object.keys(mergedAnswers).length > 0) {
