@@ -668,6 +668,24 @@ function sessionBaseDeadline(array $session, array $exam): int
     return $deadline;
 }
 
+/**
+ * Sesi yang dibuka lagi pengawas menyimpan jatah waktunya di resume_seconds; jatah itu baru
+ * mulai berjalan saat santri kembali (membuka ujian / menyimpan jawaban). Mengubah $session.
+ */
+function activateResumeTime(array &$session, array $exam): void
+{
+    $resume = (int) ($session['resume_seconds'] ?? 0);
+    if ($resume <= 0) {
+        return;
+    }
+    $newDeadline = max(sessionDeadline($session, $exam), time()) + $resume;
+    $extra = max(0, $newDeadline - sessionBaseDeadline($session, $exam));
+    db()->prepare('UPDATE exam_sessions SET extra_seconds = ?, resume_seconds = 0 WHERE id = ? AND resume_seconds > 0')
+        ->execute([$extra, (int) $session['id']]);
+    $session['extra_seconds'] = $extra;
+    $session['resume_seconds'] = 0;
+}
+
 function sessionDeadline(array $session, array $exam): int
 {
     return sessionBaseDeadline($session, $exam) + (int) ($session['extra_seconds'] ?? 0);

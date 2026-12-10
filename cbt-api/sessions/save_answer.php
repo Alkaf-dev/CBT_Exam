@@ -33,6 +33,9 @@ if ($user['role'] === 'santri' && (int) $session['student_id'] !== (int) (studen
 $examStmt = db()->prepare('SELECT * FROM exams WHERE id = ? LIMIT 1');
 $examStmt->execute([(int) $session['exam_id']]);
 $examRow = $examStmt->fetch();
+if ($examRow && $user['role'] === 'santri') {
+    activateResumeTime($session, $examRow);
+}
 // Toleransi 60 detik untuk jeda jaringan
 if ($examRow && time() > sessionDeadline($session, $examRow) + 60) {
     fail('Waktu ujian sudah habis. Jawaban tidak dapat diubah lagi.', 403);

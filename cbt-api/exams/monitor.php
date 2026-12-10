@@ -82,6 +82,11 @@ if ($httpMethod === 'POST') {
             // bukan saat tombol ditekan: santri yang perlu login dulu tidak kehilangan waktu.
             db()->prepare('UPDATE exam_sessions SET resume_seconds = ? WHERE id = ?')->execute([$menit * 60, $sid]);
             $newDeadline = $now + $menit * 60;
+        } elseif ((int) ($session['resume_seconds'] ?? 0) > 0) {
+            // Santri belum masuk lagi sejak dibuka lagi: tambahan masuk ke jatah yang menunggu
+            $resume = (int) $session['resume_seconds'] + $menit * 60;
+            db()->prepare('UPDATE exam_sessions SET resume_seconds = ? WHERE id = ?')->execute([$resume, $sid]);
+            $newDeadline = $now + $resume;
         } else {
             // Tambah waktu: santri sedang mengerjakan, batas langsung diperpanjang
             $newDeadline = max(sessionDeadline($session, $exam), $now) + $menit * 60;

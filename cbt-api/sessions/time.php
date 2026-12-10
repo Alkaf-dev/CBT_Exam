@@ -33,5 +33,8 @@ $examRow = $exam->fetch();
 
 ok([
     'status' => $session['status'],
-    'remaining_seconds' => $examRow ? max(0, sessionDeadline($session, $examRow) - time()) : 0,
+    // Dibuka lagi tetapi santri belum masuk: jatah waktunya belum berjalan
+    'remaining_seconds' => (int) ($session['resume_seconds'] ?? 0) > 0
+        ? (int) $session['resume_seconds']
+        : ($examRow ? max(0, sessionDeadline($session, $examRow) - time()) : 0),
 ]);
