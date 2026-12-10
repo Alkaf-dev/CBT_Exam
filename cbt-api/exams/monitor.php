@@ -77,10 +77,17 @@ if ($httpMethod === 'POST') {
             fail('Aksi tidak dikenal.');
         }
 
-        // Batas baru = (batas sekarang, atau sekarang bila sudah lewat) + tambahan menit
-        $newDeadline = max(sessionDeadline($session, $exam), $now) + $menit * 60;
-        $extra = max(0, $newDeadline - sessionBaseDeadline($session, $exam));
-        db()->prepare('UPDATE exam_sessions SET extra_seconds = ? WHERE id = ?')->execute([$extra, $sid]);
+        if ($action === 'reopen') {
+            // Waktu baru mulai berjalan saat santri masuk lagi ke ujian (lihat sessions/start.php),
+            // bukan saat tombol ditekan: santri yang perlu login dulu tidak kehilangan waktu.
+            db()->prepare('UPDATE exam_sessions SET resume_seconds = ? WHERE id = ?')->execute([$menit * 60, $sid]);
+            $newDeadline = $now + $menit * 60;
+        } else {
+            // Tambah waktu: santri sedang mengerjakan, batas langsung diperpanjang
+            $newDeadline = max(sessionDeadline($session, $exam), $now) + $menit * 60;
+            $extra = max(0, $newDeadline - sessionBaseDeadline($session, $exam));
+            db()->prepare('UPDATE exam_sessions SET extra_seconds = ? WHERE id = ?')->execute([$extra, $sid]);
+        }
         db()->commit();
     } catch (Throwable $e) {
         if (db()->inTransaction()) {
@@ -95,7 +102,7 @@ if ($httpMethod === 'POST') {
         ok(['sisa_detik' => $newDeadline - $now], 'Waktu ditambah ' . $menit . ' menit.');
     }
     auditLog('session_reopen', 'Membuka lagi ujian untuk ' . $label . ' (' . $menit . ' menit)', 'session', $sid);
-    ok(['sisa_detik' => $newDeadline - $now], 'Ujian dibuka lagi selama ' . $menit . ' menit.');
+    ok(['sisa_detik' => $newDeadline - $now], 'Ujian dibuka lagi. Waktu ' . $menit . ' menit mulai berjalan saat santri masuk ke ujian.');
 }
 
 method('GET');
@@ -122,7 +129,7 @@ function monitorRows(array $user, array $exam, ?int $onlyClassId = null): array
 
     $rows = db()->query("SELECT st.id AS student_id, u.id AS user_id, u.nama_lengkap, u.status AS user_status,
             st.nis, c.name AS kelas,
-            s.id AS session_id, s.status AS session_status, s.started_at, s.submitted_at, s.extra_seconds,
+            s.id AS session_id, s.status AS session_status, s.started_at, s.submitted_at, s.extra_seconds, s.resume_seconds,
             (SELECT COUNT(*) FROM exam_answers a WHERE a.session_id = s.id
                 AND ((a.selected_option_ids IS NOT NULL AND a.selected_option_ids NOT IN ('', '[]'))
                      OR (a.answer_text IS NOT NULL AND TRIM(a.answer_text) <> ''))) AS terjawab,
@@ -153,8 +160,11 @@ function monitorRows(array $user, array $exam, ?int $onlyClassId = null): array
         $ringkas[$status]++;
 
         $sisa = null;
+        $menungguMasuk = (int) ($r['resume_seconds'] ?? 0) > 0;
         if ($status === 'mengerjakan') {
-            $sisa = max(0, sessionDeadline(['started_at' => $r['started_at'], 'extra_seconds' => $r['extra_seconds']], $exam) - $now);
+            $sisa = $menungguMasuk
+                ? (int) $r['resume_seconds']
+                : max(0, sessionDeadline(['started_at' => $r['started_at'], 'extra_seconds' => $r['extra_seconds']], $exam) - $now);
         }
 
         $items[] = [
@@ -170,6 +180,7 @@ function monitorRows(array $user, array $exam, ?int $onlyClassId = null): array
             'terjawab' => (int) $r['terjawab'],
             'sisa_detik' => $sisa,
             'tambahan_menit' => (int) round(((int) ($r['extra_seconds'] ?? 0)) / 60),
+            'menunggu_masuk' => $menungguMasuk && $status === 'mengerjakan',
             'pelanggaran' => (int) $r['pelanggaran'],
             'pelanggaran_terakhir' => $r['pelanggaran_terakhir'],
             'can_manage' => canManageUser($user, (int) $r['user_id']),

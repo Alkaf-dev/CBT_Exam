@@ -53,7 +53,7 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
         <h2 id="judul-waktu" className="text-xl font-semibold">{reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
         <p className="text-sm text-th-grey">
           {reopen
-            ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban yang sudah ada tetap tersimpan, nilainya dihitung ulang setelah dikumpulkan kembali.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
+            ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban yang sudah ada tetap tersimpan, nilainya dihitung ulang setelah dikumpulkan kembali. Waktu mengerjakan baru mulai berjalan saat santri masuk lagi ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
             : <>Sisa waktu <b className="text-ink">{target.row.nama}</b> ditambah. Layar santri ikut diperbarui dalam ±30 detik.</>}
         </p>
         <fieldset className="flex flex-col gap-2">
@@ -368,7 +368,10 @@ function PantauUjian() {
                         </td>
                         <td className="px-4 py-3 tabular-nums">
                           {r.status === 'mengerjakan' ? formatSisa(r.sisa_detik) : '–'}
-                          {r.status === 'mengerjakan' && r.tambahan_menit > 0 && (
+                          {r.menunggu_masuk && (
+                            <span className="ml-2 text-xs text-th-grey">mulai saat santri masuk</span>
+                          )}
+                          {r.status === 'mengerjakan' && !r.menunggu_masuk && r.tambahan_menit > 0 && (
                             <span className="ml-2 text-xs text-th-grey">+{r.tambahan_menit} mnt</span>
                           )}
                         </td>

@@ -721,7 +721,7 @@ function loginThrottleReset(string $identifier): void
 
 // ---- Skema tambahan (dibuat otomatis, aman dijalankan berulang) ----
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /**
  * Apakah teks (nama mapel / judul ujian) menunjukkan mapel IT?
@@ -869,6 +869,10 @@ function ensureSchema(PDO $pdo, string $dbName): void
                                AND TABLE_NAME = 'exam_violations' AND INDEX_NAME = 'idx_violations_student_exam'")->fetchColumn();
         if ((int) $hasIdx === 0) {
             $pdo->exec('ALTER TABLE exam_violations ADD KEY idx_violations_student_exam (student_id, exam_id)');
+        }
+        // v9: waktu "Buka lagi" baru mulai berjalan saat santri masuk lagi ke ujian
+        if (!$hasColumn('exam_sessions', 'resume_seconds')) {
+            $pdo->exec('ALTER TABLE exam_sessions ADD COLUMN resume_seconds INT UNSIGNED NOT NULL DEFAULT 0 AFTER extra_seconds');
         }
         @file_put_contents($marker, date('c'));
     } catch (PDOException $e) {

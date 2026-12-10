@@ -83,6 +83,15 @@ if (!$session) {
 }
 
 $sessionId = (int) $session['id'];
+// Dibuka lagi oleh pengawas: jatah waktunya mulai dihitung sekarang, saat santri masuk ujian
+$resume = (int) ($session['resume_seconds'] ?? 0);
+if ($resume > 0 && $user['role'] === 'santri') {
+    $newDeadline = max(sessionDeadline($session, $examRow), time()) + $resume;
+    $extra = max(0, $newDeadline - sessionBaseDeadline($session, $examRow));
+    db()->prepare('UPDATE exam_sessions SET extra_seconds = ?, resume_seconds = 0 WHERE id = ? AND resume_seconds > 0')
+        ->execute([$extra, $sessionId]);
+    $session['extra_seconds'] = $extra;
+}
 $remaining = max(0, sessionDeadline($session, $examRow) - time());
 
 $ans = db()->prepare('SELECT question_id, selected_option_ids, answer_text FROM exam_answers WHERE session_id = ?');

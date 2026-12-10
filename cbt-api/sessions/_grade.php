@@ -319,7 +319,7 @@ function finalizeExpiredSessions(PDO $pdo, int $graceSeconds = 180): int
     try {
         $rows = $pdo->query("SELECT s.id, s.started_at, s.extra_seconds, e.durasi, e.tanggal, e.jam_mulai, e.jam_selesai
                              FROM exam_sessions s JOIN exams e ON e.id = s.exam_id
-                             WHERE s.status = 'in_progress'")->fetchAll();
+                             WHERE s.status = 'in_progress' AND s.resume_seconds = 0")->fetchAll();
     } catch (Throwable $e) {
         error_log('CBT finalize query error: ' . $e->getMessage());
         return 0;
