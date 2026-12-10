@@ -31,6 +31,7 @@ cbt-api/uploads/*
 # Kredensial & data pribadi
 cbt-api/config.php
 cbt-api/_db-errors.log.php
+cbt-api/_sessions/
 database/private/
 *.zip
 

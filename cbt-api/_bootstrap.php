@@ -59,6 +59,27 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
         'samesite' => $secure ? 'None' : 'Lax',
     ]);
     session_name('cbt_session');
+    // Simpan sesi di folder milik aplikasi, bukan folder sesi bersama milik hosting
+    // (/opt/alt/php*/var/lib/php/session) yang dibersihkan otomatis tiap 24 menit dan dipakai
+    // banyak situs: di sana sesi santri hilang di tengah ujian → "Unauthorized".
+    $sessDir = cbtSessionDir();
+    if ($sessDir !== null) {
+        $oldDir = session_save_path();
+        session_save_path($sessDir);
+        ini_set('session.gc_maxlifetime', '43200'); // 12 jam
+        ini_set('session.gc_probability', '1');
+        ini_set('session.gc_divisor', '1000');
+        // Pindahkan sesi yang masih ada di folder lama agar santri yang sedang login tidak keluar
+        $sid = (string) ($_COOKIE['cbt_session'] ?? '');
+        if ($sid !== '' && preg_match('/^[A-Za-z0-9,-]{20,128}$/', $sid) && $oldDir !== '' && $oldDir !== $sessDir) {
+            $oldPath = preg_replace('/^.*;/', '', $oldDir);
+            $from = rtrim($oldPath, '/') . '/sess_' . $sid;
+            $to = $sessDir . DIRECTORY_SEPARATOR . 'sess_' . $sid;
+            if (!is_file($to) && @is_readable($from)) {
+                @copy($from, $to);
+            }
+        }
+    }
     $sessionStarted = @session_start();
     // Cookie sesi dikirim tetapi isinya kosong = sesi hilang (file sesi terhapus / gagal dibaca).
     // Dicatat agar penyebab "Unauthorized" di tengah ujian bisa ditelusuri.
@@ -68,6 +89,36 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
             ? 'SESSION_EMPTY save_path=' . session_save_path() . ' gc=' . ini_get('session.gc_maxlifetime')
             : 'SESSION_START_FAILED ' . (error_get_last()['message'] ?? ''));
     }
+}
+
+/** Folder sesi milik aplikasi (di luar web root bila bisa), atau null bila tidak ada yang bisa ditulis. */
+function cbtSessionDir(): ?string
+{
+    $candidates = [];
+    $custom = (string) env('SESSION_DIR', '');
+    if ($custom !== '') {
+        $candidates[] = $custom;
+    }
+    if (DIRECTORY_SEPARATOR === '/') {
+        $home = (string) (getenv('HOME') ?: '');
+        if ($home === '' && function_exists('posix_getpwuid') && function_exists('posix_geteuid')) {
+            $home = (string) (posix_getpwuid(posix_geteuid())['dir'] ?? '');
+        }
+        if ($home !== '') {
+            $candidates[] = rtrim($home, '/') . '/cbt_sessions';
+        }
+    }
+    $candidates[] = __DIR__ . DIRECTORY_SEPARATOR . '_sessions';
+
+    foreach ($candidates as $dir) {
+        if ((is_dir($dir) || @mkdir($dir, 0700, true)) && is_writable($dir)) {
+            if (str_starts_with($dir, __DIR__) && !is_file($dir . '/.htaccess')) {
+                @file_put_contents($dir . '/.htaccess', "Require all denied" . PHP_EOL . "Deny from all" . PHP_EOL);
+            }
+            return $dir;
+        }
+    }
+    return null;
 }
 
 function db(): PDO
