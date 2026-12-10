@@ -99,8 +99,9 @@ function db(): PDO
             } catch (PDOException $e) {
                 $code = (int) ($e->errorInfo[1] ?? 0);
                 $msg = $e->getMessage();
-                $transient = in_array($code, [1040, 1203, 2002, 2006, 2013], true)
-                    || str_contains($msg, '[1040]') || str_contains($msg, '[1203]') || str_contains($msg, '[2002]');
+                $transient = in_array($code, [1040, 1203, 1226, 2002, 2003, 2006, 2013], true)
+                    || (bool) preg_match('/\[(1040|1203|1226|2002|2003|2006|2013)\]/', $msg);
+                logDbError($attempt + 1, $code, $msg);
                 if (!$transient || ++$attempt >= 5) {
                     throw $e;
                 }
@@ -111,13 +112,43 @@ function db(): PDO
         $pdo->exec("SET time_zone = '" . date('P') . "'");
         ensureSchema($pdo, $name);
     } catch (PDOException $e) {
-        http_response_code(500);
+        // 503 + db_retry: belum ada perubahan data, jadi frontend aman mengulang request ini
+        http_response_code(503);
+        header('Retry-After: 2');
         error_log('CBT DB connect error: ' . $e->getMessage());
-        echo json_encode(['success' => false, 'message' => env('APP_DEBUG', '') === '1' ? 'Koneksi database gagal: ' . $e->getMessage() : 'Koneksi database gagal.']);
+        echo json_encode([
+            'success' => false,
+            'message' => env('APP_DEBUG', '') === '1' ? 'Koneksi database gagal: ' . $e->getMessage() : 'Koneksi database gagal.',
+            'data' => ['db_retry' => true],
+        ]);
         exit;
     }
 
     return $pdo;
+}
+
+/**
+ * Catat kegagalan koneksi MySQL ke cbt-api/_db-errors.log.php (bisa dibaca lewat FTP).
+ * Berawalan "<?php exit;" sehingga tidak pernah tampil bila dibuka dari browser.
+ */
+function logDbError(int $attempt, int $code, string $msg): void
+{
+    $file = __DIR__ . '/_db-errors.log.php';
+    if (is_file($file) && filesize($file) > 300000) {
+        @unlink($file);
+    }
+    $line = sprintf(
+        "%s attempt=%d code=%d uri=%s msg=%s\n",
+        date('Y-m-d H:i:s'),
+        $attempt,
+        $code,
+        substr((string) ($_SERVER['REQUEST_URI'] ?? '-'), 0, 120),
+        substr(preg_replace('/\s+/', ' ', $msg), 0, 200)
+    );
+    if (!is_file($file)) {
+        $line = "<?php exit; ?>\n" . $line;
+    }
+    @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
 }
 
 function respond(bool $success, string $message, mixed $data = null, int $status = 200): never
