@@ -36,11 +36,18 @@ const formatSisa = (detik) => {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+const rowKey = (r) => `${r.exam_id}-${r.student_id}`
+// Aksi yang bisa dilakukan pengawas pada satu baris (dipakai tombol per baris & aksi massal)
+const canReopen = (r) => r.exam_aktif && r.session_status && r.session_status !== 'in_progress' && (r.status !== 'tersuspend' || r.can_manage)
+const canOpenLate = (r) => r.exam_aktif && r.berakhir && !r.session_status && (r.status !== 'tersuspend' || r.can_manage)
+const canUnsuspend = (r) => r.status === 'tersuspend' && r.can_manage && (!r.berakhir || r.session_status)
+
 // Dialog kecil: pilih berapa menit tambahan (untuk "Tambah waktu" atau "Buka lagi")
 function TimeDialog({ target, onClose, onConfirm, busy }) {
-  const susulan = target.action === 'open_late'
+  const bulk = target.action === 'bulk_open'
+  const susulan = target.action === 'open_late' || (bulk && target.rows.every((r) => !r.session_status))
   const [menit, setMenit] = useState(susulan && target.durasi > 0 ? Math.min(180, target.durasi) : 10)
-  const reopen = target.action === 'reopen' || susulan
+  const reopen = target.action === 'reopen' || susulan || bulk
   const pilihan = [...new Set([5, 10, 15, 30, ...(susulan && target.durasi > 0 ? [Math.min(180, target.durasi)] : [])])].sort((a, b) => a - b)
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="judul-waktu" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-4" onClick={onClose}>
@@ -52,9 +59,11 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
         }}
         className="flex w-full max-w-md flex-col gap-4 rounded-2xl bg-primary p-6 shadow-xl"
       >
-        <h2 id="judul-waktu" className="text-xl font-semibold">{susulan ? 'Buka ujian susulan' : reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
+        <h2 id="judul-waktu" className="text-xl font-semibold">{bulk ? `Buka lagi ujian ${target.rows.length} santri` : susulan ? 'Buka ujian susulan' : reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
         <p className="text-sm text-th-grey">
-          {susulan
+          {bulk
+            ? <>Ujian dibuka untuk <b className="text-ink">{target.rows.length} santri</b>{target.rows.length <= 6 && <> ({target.rows.map((r) => r.nama).join(', ')})</>}. Jawaban yang sudah ada tetap tersimpan; santri yang belum ikut mendapat ujian susulan. Waktu mengerjakan baru mulai berjalan saat masing-masing santri masuk ke ujian.{target.rows.some((r) => r.status === 'tersuspend') && ' Akun yang tersuspend juga diaktifkan kembali.'}</>
+            : susulan
             ? <><b className="text-ink">{target.row.nama}</b> belum mengerjakan <b className="text-ink">{target.row.mapel}</b>. Ujian dibuka khusus untuknya walau jadwal sudah lewat. Waktu mengerjakan baru mulai berjalan saat santri masuk ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
             : reopen
             ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban yang sudah ada tetap tersimpan, nilainya dihitung ulang setelah dikumpulkan kembali. Waktu mengerjakan baru mulai berjalan saat santri masuk lagi ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
@@ -90,7 +99,7 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-10 cursor-pointer rounded-xl border border-line px-4 text-sm text-th-grey hover:bg-page">Batal</button>
           <button type="submit" disabled={busy} className="h-10 cursor-pointer rounded-xl border border-th-blue-dark bg-th-blue px-4 text-sm font-semibold text-th-blue-darker hover:brightness-95 disabled:cursor-wait disabled:opacity-50">
-            {busy ? 'Memproses...' : susulan ? `Buka ${menit} menit` : reopen ? `Buka lagi ${menit} menit` : `Tambah ${menit} menit`}
+            {busy ? 'Memproses...' : bulk ? `Buka lagi ${menit} menit` : susulan ? `Buka ${menit} menit` : reopen ? `Buka lagi ${menit} menit` : `Tambah ${menit} menit`}
           </button>
         </div>
       </form>
@@ -110,6 +119,7 @@ function PantauUjian() {
   const [notice, setNotice] = useState('')
   const [timeTarget, setTimeTarget] = useState(null) // { row, action: 'add_time' | 'reopen' | 'open_late' }
   const [examFilter, setExamFilter] = useState(null) // id ujian yang dipilih di mode per kelas
+  const [selected, setSelected] = useState(() => new Set()) // rowKey santri yang dicentang
 
   // Dipantau per kelas; ?exam= (tautan dari Daftar Ujian / Dashboard) tetap didukung
   const classId = Number(searchParams.get('kelas')) || null
@@ -168,7 +178,44 @@ function PantauUjian() {
     }
   }
 
+  const runBulk = async (items, label, call) => {
+    setBusyId('bulk')
+    let okCount = 0
+    const gagal = []
+    for (const r of items) {
+      try {
+        await call(r)
+        okCount++
+      } catch (err) {
+        gagal.push(`${r.nama}: ${err.message || 'gagal'}`)
+      }
+    }
+    setNotice(`${label} ${okCount} santri.${gagal.length ? ` Gagal ${gagal.length}: ${gagal.join('; ')}` : ''}`)
+    setTimeout(() => setNotice(''), gagal.length ? 15000 : 6000)
+    setSelected(new Set())
+    setBusyId(null)
+    await load()
+  }
+
+  const handleBulkUnsuspend = async () => {
+    const seen = new Set()
+    const items = rows.filter((r) => selected.has(rowKey(r)) && canUnsuspend(r) && !seen.has(r.user_id) && seen.add(r.user_id))
+    if (!items.length || !window.confirm(`Aktifkan kembali ${items.length} santri? Mereka bisa login lagi.`)) return
+    await runBulk(items, 'Diaktifkan kembali:', (r) =>
+      apiRequest('/users/manage.php', { method: 'PUT', body: { id: r.user_id, action: 'unsuspend_student' } }))
+  }
+
   const handleTime = async (menit) => {
+    if (timeTarget.action === 'bulk_open') {
+      const items = timeTarget.rows
+      setTimeTarget(null)
+      await runBulk(items, 'Ujian dibuka lagi untuk', (r) =>
+        apiRequest('/exams/monitor.php', {
+          method: 'POST',
+          body: { action: r.session_status ? 'reopen' : 'open_late', exam_id: r.exam_id, student_id: r.student_id, menit },
+        }))
+      return
+    }
     const { row, action } = timeTarget
     setBusyId(row.user_id)
     try {
@@ -213,6 +260,18 @@ function PantauUjian() {
     return out
   }, [source])
   const total = source.length
+  const selectable = rows.filter((r) => canReopen(r) || canOpenLate(r) || canUnsuspend(r))
+  const selectedRows = rows.filter((r) => selected.has(rowKey(r)))
+  const bulkOpen = selectedRows.filter((r) => canReopen(r) || canOpenLate(r))
+  const bulkUnsuspend = selectedRows.filter(canUnsuspend)
+  const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(rowKey(r)))
+  const toggleRow = (r) => setSelected((cur) => {
+    const next = new Set(cur)
+    if (next.has(rowKey(r))) next.delete(rowKey(r))
+    else next.add(rowKey(r))
+    return next
+  })
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(selectable.map(rowKey)))
   const ujian = data?.ujian || []
   const multiUjian = ujian.length > 1 && !examSelected
   const options = kelasList || []
@@ -234,6 +293,7 @@ function PantauUjian() {
             onChange={(e) => {
               setStatusFilter('semua')
               setExamFilter(null)
+              setSelected(new Set())
               setSearchParams({ kelas: e.target.value })
             }}
             className="h-11 min-w-56 cursor-pointer rounded-xl border-[1.2px] border-line bg-primary px-3 text-sm text-ink outline-none focus:border-th-grey"
@@ -282,8 +342,8 @@ function PantauUjian() {
                         role: 'button',
                         tabIndex: 0,
                         'aria-pressed': active,
-                        onClick: () => { setExamFilter(active ? null : u.id); setStatusFilter('semua') },
-                        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExamFilter(active ? null : u.id); setStatusFilter('semua') } },
+                        onClick: () => { setExamFilter(active ? null : u.id); setStatusFilter('semua'); setSelected(new Set()) },
+                        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExamFilter(active ? null : u.id); setStatusFilter('semua'); setSelected(new Set()) } },
                       } : {})}
                       className={`flex flex-col gap-3 rounded-2xl border bg-primary p-4 ${clickable ? 'cursor-pointer hover:bg-page' : ''} ${active ? 'border-th-blue-dark ring-2 ring-th-blue' : 'border-line'}`}
                     >
@@ -332,7 +392,7 @@ function PantauUjian() {
                   key={c.key}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setStatusFilter(c.key)}
+                  onClick={() => { setStatusFilter(c.key); setSelected(new Set()) }}
                   className={`flex h-14 min-w-36 cursor-pointer items-center justify-between gap-3 rounded-2xl border px-4 text-left transition-colors ${active ? 'border-th-blue-dark bg-th-blue/30' : 'border-line bg-primary hover:bg-page'}`}
                 >
                   <span className="flex items-center gap-2 text-sm text-th-grey">
@@ -355,6 +415,42 @@ function PantauUjian() {
           {notice && <p role="status" className="rounded-lg bg-th-green/25 px-3 py-2 text-sm text-ink">{notice}</p>}
           {error && <p role="alert" className="rounded-lg bg-th-rose/20 px-3 py-2 text-sm text-th-rose-darker">{error}</p>}
 
+          {selectedRows.length > 0 && (
+            <div className="sticky top-2 z-10 flex flex-wrap items-center gap-3 rounded-2xl border border-th-blue-dark bg-th-blue/20 px-4 py-3 text-sm">
+              <span className="font-medium text-ink">{selectedRows.length} santri dipilih</span>
+              {bulkOpen.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyId === 'bulk'}
+                  onClick={() => setTimeTarget({
+                    action: 'bulk_open',
+                    rows: bulkOpen,
+                    row: bulkOpen[0],
+                    // Semua belum ikut ujian yang sama: jatah awal = durasi ujian itu
+                    durasi: new Set(bulkOpen.map((r) => r.exam_id)).size === 1 && bulkOpen.every((r) => !r.session_status)
+                      ? ujian.find((u) => u.id === bulkOpen[0].exam_id)?.durasi || 0
+                      : 0,
+                  })}
+                  className={actionClass}
+                >
+                  <i className="fi fi-rr-rotate-right" aria-hidden="true" /> Buka lagi ({bulkOpen.length})
+                </button>
+              )}
+              {bulkUnsuspend.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyId === 'bulk'}
+                  onClick={handleBulkUnsuspend}
+                  className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-th-green-dark bg-th-green/40 px-3 text-xs font-semibold text-ink hover:brightness-95 disabled:cursor-wait disabled:opacity-50"
+                >
+                  <i className="fi fi-rr-unlock" aria-hidden="true" /> Aktifkan lagi ({bulkUnsuspend.length})
+                </button>
+              )}
+              {busyId === 'bulk' && <span className="text-th-grey">Memproses...</span>}
+              <button type="button" onClick={() => setSelected(new Set())} className="ml-auto cursor-pointer text-xs text-th-grey underline">Batal pilih</button>
+            </div>
+          )}
+
           {!data ? (
             <p className="text-sm text-th-grey">Memuat data santri...</p>
           ) : (
@@ -362,6 +458,16 @@ function PantauUjian() {
               <table className="w-full text-sm">
                 <thead className="bg-page text-left text-th-grey">
                   <tr>
+                    <th scope="col" className="w-10 py-3 pl-4">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua santri yang bisa diproses"
+                        checked={allSelected}
+                        disabled={selectable.length === 0}
+                        onChange={toggleAll}
+                        className="h-4 w-4 cursor-pointer accent-th-blue-dark disabled:cursor-default"
+                      />
+                    </th>
                     <th scope="col" className="px-4 py-3 font-medium">Santri</th>
                     {multiUjian && <th scope="col" className="px-4 py-3 font-medium">Ujian</th>}
                     <th scope="col" className="px-4 py-3 font-medium">Status</th>
@@ -373,7 +479,7 @@ function PantauUjian() {
                 </thead>
                 <tbody>
                   {rows.length === 0 && (
-                    <tr><td colSpan={multiUjian ? 7 : 6} className="px-4 py-8 text-center text-th-grey">Tidak ada santri yang cocok.</td></tr>
+                    <tr><td colSpan={multiUjian ? 8 : 7} className="px-4 py-8 text-center text-th-grey">Tidak ada santri yang cocok.</td></tr>
                   )}
                   {rows.map((r) => {
                     const st = r.status === 'belum_mulai' && r.berakhir
@@ -384,6 +490,17 @@ function PantauUjian() {
                     const persen = totalSoal > 0 ? Math.min(100, Math.round((r.terjawab / totalSoal) * 100)) : 0
                     return (
                       <tr key={`${r.exam_id}-${r.student_id}`} className="border-t border-line align-middle">
+                        <td className="py-3 pl-4">
+                          {(canReopen(r) || canOpenLate(r) || canUnsuspend(r)) && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Pilih ${r.nama}`}
+                              checked={selected.has(rowKey(r))}
+                              onChange={() => toggleRow(r)}
+                              className="h-4 w-4 cursor-pointer accent-th-blue-dark"
+                            />
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           <p className="font-medium">{r.nama}</p>
                           <p className="text-xs text-th-grey">{[r.nis && `NIS ${r.nis}`, r.kelas && `Kelas ${r.kelas}`].filter(Boolean).join(' · ')}</p>
@@ -440,12 +557,12 @@ function PantauUjian() {
                               <i className="fi fi-rr-alarm-plus" aria-hidden="true" /> Waktu
                             </button>
                           )}
-                          {examAktif && r.session_status && r.session_status !== 'in_progress' && (r.status !== 'tersuspend' || r.can_manage) && (
+                          {canReopen(r) && (
                             <button type="button" onClick={() => setTimeTarget({ row: r, action: 'reopen' })} className={actionClass}>
                               <i className="fi fi-rr-rotate-right" aria-hidden="true" /> Buka lagi
                             </button>
                           )}
-                          {examAktif && r.berakhir && !r.session_status && (r.status !== 'tersuspend' || r.can_manage) && (
+                          {canOpenLate(r) && (
                             <button
                               type="button"
                               onClick={() => setTimeTarget({ row: r, action: 'open_late', durasi: ujian.find((u) => u.id === r.exam_id)?.durasi || 0 })}
@@ -454,7 +571,7 @@ function PantauUjian() {
                               <i className="fi fi-rr-unlock" aria-hidden="true" /> Buka ujian
                             </button>
                           )}
-                          {r.status === 'tersuspend' && r.can_manage && (!r.berakhir || r.session_status) && (
+                          {canUnsuspend(r) && (
                             <button
                               type="button"
                               disabled={busyId === r.user_id}
@@ -483,7 +600,7 @@ function PantauUjian() {
       {timeTarget && (
         <TimeDialog
           target={timeTarget}
-          busy={busyId === timeTarget.row.user_id}
+          busy={busyId === timeTarget.row.user_id || busyId === 'bulk'}
           onClose={() => setTimeTarget(null)}
           onConfirm={handleTime}
         />
