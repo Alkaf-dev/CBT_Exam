@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../_bootstrap.php';
+require __DIR__ . '/../sessions/_grade.php';
 
 $user = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -135,7 +136,7 @@ if ($method === 'POST') {
         $adaSesi->execute([$examId]);
         if ((int) $adaSesi->fetchColumn() > 0) {
             db()->rollBack();
-            fail('Soal tidak dapat diubah karena sudah ada santri yang mengerjakan ujian ini. Jawaban mereka akan hilang bila soal disimpan ulang.', 409);
+            fail('Soal tidak dapat diubah karena sudah ada santri yang mengerjakan ujian ini. Yang masih bisa diubah hanya poin per soal.', 409);
         }
 
         $oldIds = db()->prepare('SELECT id FROM questions WHERE exam_id = ?');
@@ -224,9 +225,39 @@ if ($method === 'POST') {
     }
 }
 
+// Ubah poin saja: { exam_id, poin: [{ question_id, poin }] }. Boleh walau ujian sudah dikerjakan:
+// soal & jawaban tidak disentuh, nilai santri menyesuaikan poin baru.
 if ($method === 'PUT' || $method === 'PATCH') {
     requireAdmin();
-    fail('Gunakan POST untuk menyimpan ulang seluruh soal.', 405);
+    $examId = (int) input('exam_id', 0);
+    if ($examId <= 0) {
+        fail('exam_id wajib diisi.');
+    }
+    $chk = db()->prepare('SELECT id FROM exams WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+    $chk->execute([$examId]);
+    if (!$chk->fetch()) {
+        fail('Ujian tidak ditemukan.', 404);
+    }
+    requireExamAccess($user, $examId);
+    $poinBaru = input('poin', []);
+    if (!is_array($poinBaru) || $poinBaru === []) {
+        fail('poin wajib diisi.');
+    }
+
+    try {
+        $hasil = inTransactionWithRetry(db(), fn(PDO $pdo) => updateQuestionPoints($pdo, $examId, $poinBaru));
+    } catch (InvalidArgumentException $e) {
+        fail($e->getMessage(), 422);
+    } catch (Throwable $e) {
+        error_log('CBT ubah poin error (exam ' . $examId . '): ' . $e->getMessage());
+        fail('Gagal mengubah poin soal. Poin dan nilai belum berubah, coba lagi.', 500);
+    }
+    if ($hasil['soal_diubah'] > 0) {
+        auditLog('questions_points', 'Mengubah poin ' . $hasil['soal_diubah'] . ' soal ujian #' . $examId . ' (' . $hasil['rincian'] . '), nilai '
+            . $hasil['santri_dihitung_ulang'] . ' santri dihitung ulang', 'exam', $examId);
+    }
+    unset($hasil['rincian']);
+    ok($hasil, 'Poin soal diperbarui.');
 }
 
 if ($method === 'DELETE') {

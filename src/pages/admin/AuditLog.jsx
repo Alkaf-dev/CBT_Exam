@@ -48,6 +48,7 @@ const ACTION_LABEL = {
   exam_update: 'Ubah ujian',
   exam_delete: 'Hapus ujian',
   questions_save: 'Simpan soal',
+  questions_points: 'Ubah poin soal',
   question_delete: 'Hapus soal',
   grade_update: 'Koreksi nilai',
   master_change: 'Data master',

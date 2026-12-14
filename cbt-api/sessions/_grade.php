@@ -371,6 +371,76 @@ function recomputeResult(PDO $pdo, int $sessionId, bool $markGraded = true): voi
 }
 
 /**
+ * Ubah poin per soal dan sesuaikan nilai santri (dijalankan di dalam transaksi).
+ * Poin jawaban diubah sebanding: benar penuh tetap penuh, salah tetap 0, dan essai 8/10 menjadi 16/20.
+ * Isi jawaban dan tanda koreksi guru tidak disentuh.
+ *
+ * @param array $items [{question_id, poin}]
+ */
+function updateQuestionPoints(PDO $pdo, int $examId, array $items): array
+{
+    // Kunci dulu sebelum membaca apa pun: santri yang sedang mengumpulkan tidak memakai poin campuran
+    $pdo->prepare('SELECT id FROM exams WHERE id = ? FOR UPDATE')->execute([$examId]);
+    $pdo->prepare('SELECT id FROM exam_sessions WHERE exam_id = ? FOR UPDATE')->execute([$examId]);
+
+    $qs = $pdo->prepare('SELECT id, tipe, kunci_text, poin FROM questions WHERE exam_id = ? ORDER BY urutan, id');
+    $qs->execute([$examId]);
+    $soal = [];
+    foreach ($qs->fetchAll() as $i => $q) {
+        $soal[(int) $q['id']] = $q + ['nomor' => $i + 1];
+    }
+
+    $ubah = [];
+    foreach ($items as $it) {
+        $qid = is_array($it) ? (int) ($it['question_id'] ?? 0) : 0;
+        if (!isset($soal[$qid])) {
+            throw new InvalidArgumentException('Soal tidak ditemukan pada ujian ini. Muat ulang halaman lalu coba lagi.');
+        }
+        $baru = is_numeric($it['poin'] ?? null) ? round((float) $it['poin'], 2) : -1.0;
+        if ($baru === (float) $soal[$qid]['poin']) {
+            continue;
+        }
+        // Poin 0 akan menghilangkan nilai koreksi guru (tidak bisa dikembalikan), jadi ditolak
+        if ($baru <= 0 || $baru > 999.99) {
+            throw new InvalidArgumentException("Poin soal nomor {$soal[$qid]['nomor']} harus lebih dari 0 dan paling banyak 999,99.");
+        }
+        $ubah[$qid] = $baru;
+    }
+    if (!$ubah) {
+        return ['soal_diubah' => 0, 'santri_dihitung_ulang' => 0, 'rincian' => ''];
+    }
+
+    $updSoal = $pdo->prepare('UPDATE questions SET poin = ? WHERE id = ?');
+    $sebanding = $pdo->prepare('UPDATE exam_answers SET poin_diperoleh = LEAST(999.99, ROUND(poin_diperoleh * ? / ?, 2)) WHERE question_id = ? AND poin_diperoleh <> 0');
+    $dariNol = $pdo->prepare('UPDATE exam_answers SET poin_diperoleh = ? WHERE question_id = ? AND is_correct = 1');
+    $koreksiUlang = $pdo->prepare('UPDATE exam_answers SET graded_by = NULL, is_correct = NULL WHERE question_id = ? AND answer_text IS NOT NULL AND TRIM(answer_text) <> \'\'');
+    $rincian = [];
+    foreach ($ubah as $qid => $baru) {
+        $q = $soal[$qid];
+        $lama = (float) $q['poin'];
+        $updSoal->execute([$baru, $qid]);
+        if ($lama > 0) {
+            $sebanding->execute([$baru, $lama, $qid]);
+        } elseif ($q['tipe'] === 'esai' || ($q['tipe'] === 'isian' && trim((string) $q['kunci_text']) === '')) {
+            // Tadinya 0 poin sehingga belum pernah punya nilai: masuk lagi ke daftar koreksi
+            $koreksiUlang->execute([$qid]);
+        } else {
+            $dariNol->execute([$baru, $qid]);
+        }
+        $rincian[] = "no. {$q['nomor']}: " . $lama . ' jadi ' . $baru;
+    }
+
+    // Hanya yang sudah punya hasil; santri yang masih mengerjakan dinilai dengan poin baru saat mengumpulkan
+    $res = $pdo->prepare('SELECT session_id FROM exam_results WHERE exam_id = ?');
+    $res->execute([$examId]);
+    $sesi = $res->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($sesi as $sid) {
+        recomputeResult($pdo, (int) $sid, false);
+    }
+    return ['soal_diubah' => count($ubah), 'santri_dihitung_ulang' => count($sesi), 'rincian' => implode(', ', $rincian)];
+}
+
+/**
  * Kirim & nilai otomatis sesi yang waktunya sudah habis tetapi belum dikirim santri
  * (tab ditutup, HP mati, koneksi putus), memakai jawaban yang sudah tersimpan di server.
  * Diberi jeda $graceSeconds setelah batas waktu agar pengiriman dari perangkat santri

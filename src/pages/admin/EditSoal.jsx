@@ -44,6 +44,7 @@
   function QuestionEditorCard({
     question,
     index,
+    pointsOnly = false,
     onUpdate,
     onUpdateOption,
     onToggleCorrect,
@@ -58,6 +59,8 @@
   
     return (
       <CardUni className="h-max overflow-hidden rounded-2xl p-0">
+        {/* Sudah ada peserta: isi soal terkunci, hanya poin yang bisa diubah */}
+        <fieldset disabled={pointsOnly} className="contents">
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-primary text-sm text-th-grey">
             {index + 1}
@@ -166,6 +169,7 @@
             />
           )}
         </div>
+        </fieldset>
   
         <footer className="flex items-center justify-between p-4">
           <label className="flex items-center gap-2 text-sm text-th-grey">
@@ -173,20 +177,21 @@
               aria-label={`Poin pertanyaan ${index + 1}`}
               type="number"
               min="0"
+              step="any"
               value={question.points}
               onChange={(event) => onUpdate({ points: Number(event.target.value) || 0 })}
-              className="w-12 border-b border-line bg-transparent text-center text-sm outline-none focus:border-th-blue"
+              className="w-16 border-b border-line bg-transparent text-center text-sm outline-none focus:border-th-blue"
             />
             Poin
           </label>
-          <div className="flex items-center gap-3">
+          {!pointsOnly && <div className="flex items-center gap-3">
             <button type="button" aria-label="Duplikasi soal" onClick={onDuplicate} className="text-lg text-th-grey hover:text-ink">
               <i className="fi fi-rr-copy" aria-hidden="true" />
             </button>
             <button type="button" aria-label="Hapus soal" onClick={onDelete} className="text-lg text-th-grey hover:text-th-rose-darker">
               <i className="fi fi-rr-trash" aria-hidden="true" />
             </button>
-          </div>
+          </div>}
         </footer>
       </CardUni>
     )
@@ -210,7 +215,9 @@
     const [questions, setQuestions] = useState(() => [createQuestion(1)])
     const [nextQuestionId, setNextQuestionId] = useState(2)
     const [saveMsg, setSaveMsg] = useState('')
-    // Simpan otomatis: 'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'locked'
+    // Sudah ada santri yang mengerjakan: hanya poin per soal yang bisa diubah
+    const [pointsOnly, setPointsOnly] = useState(false)
+    // Simpan otomatis: 'idle' | 'saving' | 'saved' | 'error'
     const [autoState, setAutoState] = useState('idle')
     const [autoError, setAutoError] = useState('')
     const [lastSavedAt, setLastSavedAt] = useState(null)
@@ -281,10 +288,7 @@
         })
       }
   
-      if (found && Number(found.jumlah_peserta) > 0) {
-        setAutoState('locked')
-        setAutoError('Soal terkunci: sudah ada santri yang mengerjakan ujian ini, jadi perubahan tidak disimpan.')
-      }
+      setPointsOnly(Boolean(found) && Number(found.jumlah_peserta) > 0)
 
       const dbQuestions = resQuestions.data || []
       if (dbQuestions.length > 0) {
@@ -304,7 +308,7 @@
             options: opts,
             correctOptions,
             answer: typeof q.kunci === 'string' ? q.kunci : '',
-            points: Number(q.poin) || 10,
+            points: Number(q.poin ?? 10),
             image: q.gambar || '',
           }
         })
@@ -341,7 +345,7 @@
         correctOption: (a.options || []).findIndex((o) => Number(o.is_correct) === 1),
         selectedOption: (a.options || []).findIndex((o) => (a.selected_option_ids || []).includes(Number(o.id))),
         answer: a.answer_text || '',
-        points: Number(a.max_poin) || 10,
+        points: Number(a.max_poin ?? 10),
         score: a.poin_diperoleh !== null ? String(a.poin_diperoleh) : '',
       }))
       setReviewQuestions(ansList)
@@ -471,7 +475,50 @@
         }
       } catch (err) {
         setAutoError(err.message || 'Gagal menyimpan soal.')
-        setAutoState(err.status === 409 ? 'locked' : 'error')
+        setAutoState('error')
+        if (err.status === 409) {
+          // Santri baru saja mulai: tampilkan lagi soal yang tersimpan di server, hanya poin yang bisa diubah
+          setPointsOnly(true)
+          await loadExamData().catch(() => {})
+        }
+      } finally {
+        saveInFlight.current = false
+      }
+    }
+
+    // Poin soal yang diubah setelah ada peserta: [{ question_id, poin }]
+    const changedPoints = () => {
+      const saved = new Map(JSON.parse(savedSnapshot || '[]').map((q) => [q.id, Number(q.points)]))
+      return questions
+        .filter((q) => saved.has(q.id) && saved.get(q.id) !== Number(q.points))
+        .map((q) => ({ question_id: q.id, poin: Number(q.points) }))
+    }
+
+    const savePoints = async () => {
+      const poin = changedPoints()
+      if (saveInFlight.current || poin.length === 0) return
+      const invalid = questions.findIndex((q) => poin.some((p) => p.question_id === q.id && !(p.poin > 0)))
+      if (invalid >= 0) {
+        setAutoError(`poin soal nomor ${invalid + 1} harus lebih dari 0.`)
+        setAutoState('error')
+        return
+      }
+      if (!window.confirm(`Ubah poin ${poin.length} soal? Nilai semua santri yang sudah mengumpulkan akan menyesuaikan. Jawaban santri tidak berubah.`)) return
+      saveInFlight.current = true
+      setAutoState('saving')
+      try {
+        const res = await apiRequest('/exams/questions.php', { method: 'PUT', body: { exam_id: Number(examId), poin } })
+        setSavedSnapshot(JSON.stringify(questions))
+        setLastSavedAt(new Date())
+        setAutoError('')
+        setAutoState('saved')
+        setSaveMsg(`Poin tersimpan, nilai ${res.data?.santri_dihitung_ulang ?? 0} santri dihitung ulang.`)
+        setTimeout(() => setSaveMsg(''), 8000)
+        // Tab Jawaban ikut memakai poin & nilai yang baru
+        if (selectedSessionId) await loadStudentReview(selectedSessionId).catch(() => {})
+      } catch (err) {
+        setAutoError(err.message || 'Gagal mengubah poin.')
+        setAutoState('error')
       } finally {
         saveInFlight.current = false
       }
@@ -480,7 +527,7 @@
     // Simpan otomatis 2 detik setelah perubahan terakhir — HANYA untuk ujian draft.
     // Ujian yang sudah aktif disimpan manual agar santri tidak mendapat soal setengah jadi.
     // Hanya dipicu oleh perubahan soal: setelah gagal tidak mengulang sampai ada ketikan baru.
-    const autoSaveEnabled = examMeta.status === 'draft' && autoState !== 'locked'
+    const autoSaveEnabled = examMeta.status === 'draft' && !pointsOnly
     const latestSave = useRef(saveAllQuestions)
     useEffect(() => {
       latestSave.current = saveAllQuestions
@@ -505,12 +552,14 @@
       return () => window.removeEventListener('beforeunload', warn)
     }, [isDirty])
 
-    const saveStatusText = autoState === 'locked'
-      ? autoError
-      : autoState === 'error'
+    const saveStatusText = autoState === 'error'
         ? `Gagal menyimpan: ${autoError}`
         : autoState === 'saving'
           ? 'Menyimpan...'
+          : pointsOnly
+            ? (isDirty
+              ? 'Ada poin yang belum disimpan, klik Simpan Poin'
+              : 'Sudah ada santri yang mengerjakan: hanya poin yang bisa diubah, nilai santri otomatis menyesuaikan')
           : isDirty
             ? (autoSaveEnabled
               ? 'Ada perubahan, menyimpan otomatis...'
@@ -663,10 +712,10 @@
                 </p>
                 <p
                   role="status"
-                  className={`flex items-center gap-1.5 text-xs ${autoState === 'error' || autoState === 'locked' ? 'text-th-rose-darker' : 'text-th-grey'}`}
+                  className={`flex items-center gap-1.5 text-xs ${autoState === 'error' ? 'text-th-rose-darker' : 'text-th-grey'}`}
                 >
                   <i
-                    className={`fi ${autoState === 'error' || autoState === 'locked' ? 'fi-rr-exclamation' : autoState === 'saving' || isDirty ? 'fi-rr-refresh' : 'fi-rr-cloud-check'} text-[11px]`}
+                    className={`fi ${autoState === 'error' ? 'fi-rr-exclamation' : autoState === 'saving' || isDirty ? 'fi-rr-refresh' : 'fi-rr-cloud-check'} text-[11px]`}
                     aria-hidden="true"
                   />
                   {saveStatusText}
@@ -680,20 +729,20 @@
                 >
                   <i className="fi fi-rr-eye" aria-hidden="true" /> Preview
                 </button>
-                <button
+                {!pointsOnly && <button
                   type="button"
                   onClick={addQuestion}
                   className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-xs font-medium text-th-grey hover:bg-page"
                 >
                   <i className="fi fi-rr-plus" aria-hidden="true" /> Tambah Soal
-                </button>
+                </button>}
                 <ButtonUni
                   type="button"
-                  disabled={autoState === 'saving' || autoState === 'locked'}
-                  onClick={() => saveAllQuestions()}
+                  disabled={autoState === 'saving' || (pointsOnly && !isDirty)}
+                  onClick={() => (pointsOnly ? savePoints() : saveAllQuestions())}
                   className="h-9 rounded-lg border border-th-blue-dark bg-th-blue px-4 text-xs font-bold text-th-blue-darker disabled:opacity-50"
                 >
-                  Simpan Sekarang
+                  {pointsOnly ? 'Simpan Poin' : 'Simpan Sekarang'}
                 </ButtonUni>
               </div>
             </div>
@@ -705,6 +754,7 @@
                   key={question.id}
                   question={question}
                   index={index}
+                  pointsOnly={pointsOnly}
                   onUpdate={(updates) => updateQuestion(question.id, updates)}
                   onUpdateOption={(optionIndex, value) => updateOption(question.id, optionIndex, value)}
                   onToggleCorrect={(optionIndex) => toggleCorrectOption(question.id, optionIndex)}
@@ -722,9 +772,9 @@
                   onImage={(file) => addQuestionImage(question.id, file)}
                 />
               ))}
-              <ButtonUni type="button" onClick={addQuestion} className="mx-auto gap-3 border border-line bg-primary px-6 py-3 text-sm text-th-grey">
+              {!pointsOnly && <ButtonUni type="button" onClick={addQuestion} className="mx-auto gap-3 border border-line bg-primary px-6 py-3 text-sm text-th-grey">
                 Tambah Pertanyaan <i className="fi fi-rr-plus" aria-hidden="true" />
-              </ButtonUni>
+              </ButtonUni>}
             </section>
           </>
         )}
