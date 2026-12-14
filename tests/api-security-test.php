@@ -516,6 +516,51 @@ try {
     [$st] = http('PUT', "$base/sessions/praktek.php", ['exam_id' => $examIt, 'nilai' => [['session_id' => $sessIt, 'poin_praktek' => 1]]], $s);
     check('Santri tidak bisa mengisi nilai praktek', $st === 403, "status $st");
 
+    echo PHP_EOL . "Jawaban & nilai tidak boleh hilang" . PHP_EOL;
+    [$st] = http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examIt, 'student_id' => $studentId, 'menit' => 10], $a);
+    $prk = $pdo->query("SELECT poin_praktek FROM exam_results WHERE session_id = $sessIt")->fetchColumn();
+    check('Buka lagi tidak menghapus nilai praktek', $st === 200 && (float) $prk === 45.0, "status $st, praktek " . var_export($prk, true));
+    [$st] = http('POST', "$base/sessions/submit.php", ['session_id' => $sessIt, 'answers' => [['question_id' => $qIt, 'selected_option_ids' => [$optIt]]]], $s);
+    $nIt = (float) $pdo->query("SELECT nilai FROM exam_results WHERE session_id = $sessIt")->fetchColumn();
+    check('Kirim setelah dibuka lagi: nilai praktek tetap dihitung', $st === 200 && $nIt === 75.0, "status $st, nilai $nIt");
+
+    $examLate = $mkExam('Ujian kiriman terlambat', 'aktif', $classA, '-30 minutes', '+90 minutes');
+    $pdo->prepare("INSERT INTO questions (exam_id, tipe, pertanyaan, poin, urutan) VALUES (?, 'esai', 'Jelaskan A', 30, 1)")->execute([$examLate]);
+    $qLate = (int) $pdo->lastInsertId();
+    [, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examLate], $s);
+    $sLate = (int) ($res['data']['session_id'] ?? 0);
+    $teks = fn () => $pdo->query("SELECT answer_text FROM exam_answers WHERE session_id = $sLate AND question_id = $qLate")->fetchColumn();
+    $statusLate = fn () => (string) $pdo->query("SELECT status FROM exam_sessions WHERE id = $sLate")->fetchColumn();
+    $kirim = function (string $t) use ($base, $sLate, $qLate, &$s): array {
+        return http('POST', "$base/sessions/submit.php", ['session_id' => $sLate, 'answers' => [['question_id' => $qLate, 'answer_text' => $t]]], $s);
+    };
+    // Lewat jauh dari batas: tidak boleh pura-pura berhasil
+    $pdo->exec("UPDATE exam_sessions SET started_at = NOW() - INTERVAL 80 MINUTE WHERE id = $sLate"); // batas lewat 20 menit
+    [$st] = $kirim('jawaban telat');
+    check('Kiriman lewat batas toleransi ditolak jujur (bukan "berhasil")', $st === 409 && $statusLate() === 'in_progress', "status $st, sesi " . $statusLate());
+    // Dibuka lagi pengawas: kiriman ulang dari layar yang sama langsung diterima
+    $pdo->exec("UPDATE exam_sessions SET resume_seconds = 600 WHERE id = $sLate");
+    [$st] = $kirim('jawaban telat');
+    check('Setelah dibuka lagi, kiriman ulang otomatis diterima', $st === 200 && $teks() === 'jawaban telat', "status $st, " . var_export($teks(), true));
+    // Terlambat 5 menit karena jaringan: diterima
+    $pdo->exec("UPDATE exam_sessions SET status = 'in_progress', submitted_at = NULL, resume_seconds = 0, extra_seconds = 0, started_at = NOW() - INTERVAL 65 MINUTE WHERE id = $sLate");
+    [$st] = $kirim('jawaban jaringan lambat');
+    check('Kiriman terlambat 5 menit karena jaringan tetap disimpan', $st === 200 && $teks() === 'jawaban jaringan lambat', "status $st, " . var_export($teks(), true));
+    // Guru sudah mengoreksi; kiriman ulang tidak boleh mengubah apa pun
+    http('POST', "$base/sessions/grading.php", ['exam_id' => $examLate, 'question_id' => $qLate, 'grades' => [['session_id' => $sLate, 'poin' => 25]]], $a);
+    $nilaiLate = fn () => (float) $pdo->query("SELECT nilai FROM exam_results WHERE session_id = $sLate")->fetchColumn();
+    [$st] = $kirim('jawaban jaringan lambat');
+    check('Kiriman ulang yang sama tidak menghapus nilai esai dari guru', $st === 200 && $nilaiLate() === 25.0 && $statusLate() === 'graded', "status $st, nilai " . $nilaiLate());
+    [$st] = $kirim('jawaban lain');
+    check('Jawaban berbeda sesudah ujian selesai ditolak, nilai tetap', $st === 409 && $nilaiLate() === 25.0 && $teks() === 'jawaban jaringan lambat', "status $st, nilai " . $nilaiLate());
+    // Buka lagi: esai yang tidak diubah tetap membawa poin dari guru
+    http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examLate, 'student_id' => $studentId, 'menit' => 10], $a);
+    [$st] = $kirim('jawaban jaringan lambat');
+    check('Buka lagi: poin esai yang tidak diubah tidak hilang', $st === 200 && $nilaiLate() === 25.0, "status $st, nilai " . $nilaiLate());
+    http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examLate, 'student_id' => $studentId, 'menit' => 10], $a);
+    [$st] = $kirim('jawaban diperbaiki');
+    check('Buka lagi: esai yang diubah dinilai ulang dari nol', $st === 200 && $nilaiLate() === 0.0 && $teks() === 'jawaban diperbaiki', "status $st, nilai " . $nilaiLate());
+
     echo PHP_EOL . "Reset ujian" . PHP_EOL;
     $pdo->prepare("INSERT INTO exam_violations (exam_id, student_id, violation_type, description) VALUES (?, ?, 'TAB_SWITCH', 'uji reset')")->execute([$examIt, $studentId]);
     $pdo->exec("UPDATE users SET status = 'suspended' WHERE id = $santriUser");

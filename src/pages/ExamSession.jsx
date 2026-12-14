@@ -195,9 +195,8 @@ export default function ExamSession() {
         method: 'POST',
         body: { session_id: sessionId, violation_type: type, description },
       })
-      // Backup lokal baru dihapus setelah server menerima: bila permintaan gagal (server/CDN
-      // sibuk, halaman ditutup), jawaban yang belum terkirim tetap ada di perangkat ini.
-      clearLocalBackup()
+      // Backup lokal sengaja TIDAK dihapus: permintaan ini tidak membawa jawaban, jadi jawaban yang
+      // belum sempat terkirim hanya ada di perangkat ini dan dipulihkan saat pengawas membuka lagi.
       localStorage.removeItem(`cbt_wifi_recovery_sess_${sessionId}`)
       // Ujian ternyata sudah terkirim sebelumnya: tidak ada hukuman, langsung ke hasil
       if (res?.data?.suspended === false) {

@@ -2,6 +2,12 @@
 
 declare(strict_types=1);
 
+/**
+ * Toleransi (detik) kiriman akhir setelah batas waktu: di jaringan padat satu percobaan kirim bisa
+ * memakan puluhan detik, dan jawaban yang dibawanya tidak boleh hilang.
+ */
+const SUBMIT_LATE_SECONDS = 600;
+
 function gradeQuestion(PDO $pdo, int $questionId, array $selectedOptionIds, ?string $answerText): array
 {
     $stmt = $pdo->prepare('SELECT * FROM questions WHERE id = ? LIMIT 1');
@@ -75,13 +81,52 @@ function saveAnswer(PDO $pdo, int $sessionId, int $examId, int $questionId, mixe
     $selectedIds = $selectedJson !== null ? (json_decode($selectedJson, true) ?: []) : [];
     $g = gradeQuestion($pdo, $questionId, $selectedIds, $answerText);
 
-    // Satu query atomik (unique key session_id + question_id) agar tidak bentrok dengan request lain
+    // Satu query atomik (unique key session_id + question_id) agar tidak bentrok dengan request lain.
+    // Jawaban yang dinilai manual (is_correct NULL) dan teksnya tidak berubah: poin dari guru tetap.
+    // poin_diperoleh harus diisi sebelum answer_text (MySQL memproses SET berurutan).
     $pdo->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct)
                    VALUES (?, ?, ?, ?, ?, ?)
-                   ON DUPLICATE KEY UPDATE selected_option_ids = VALUES(selected_option_ids), answer_text = VALUES(answer_text),
-                       poin_diperoleh = VALUES(poin_diperoleh), is_correct = VALUES(is_correct), updated_at = NOW()')
+                   ON DUPLICATE KEY UPDATE
+                       poin_diperoleh = IF(VALUES(is_correct) IS NULL AND BINARY answer_text <=> BINARY VALUES(answer_text), poin_diperoleh, VALUES(poin_diperoleh)),
+                       selected_option_ids = VALUES(selected_option_ids), answer_text = VALUES(answer_text), is_correct = VALUES(is_correct), updated_at = NOW()')
         ->execute([$sessionId, $questionId, $selectedJson, $answerText, $g['poin_diperoleh'], $g['is_correct']]);
     return true;
+}
+
+/**
+ * Jumlah jawaban kiriman santri yang isinya berbeda dari yang tersimpan di server.
+ * Jawaban kosong diabaikan. 0 = semua jawaban santri sudah aman di server.
+ */
+function countUnsavedAnswers(PDO $pdo, int $sessionId, array $answers): int
+{
+    $stmt = $pdo->prepare('SELECT question_id, selected_option_ids, answer_text FROM exam_answers WHERE session_id = ?');
+    $stmt->execute([$sessionId]);
+    $saved = [];
+    foreach ($stmt->fetchAll() as $r) {
+        $saved[(int) $r['question_id']] = $r;
+    }
+    $ids = function (mixed $v): array {
+        $list = array_map('intval', is_array($v) ? $v : (($v === null || $v === '') ? [] : [$v]));
+        sort($list);
+        return $list;
+    };
+    $unsaved = 0;
+    foreach ($answers as $a) {
+        if (!is_array($a) || (int) ($a['question_id'] ?? 0) <= 0) {
+            continue;
+        }
+        $sel = $ids($a['selected_option_ids'] ?? null);
+        $text = (string) ($a['answer_text'] ?? '');
+        if (!$sel && trim($text) === '') {
+            continue;
+        }
+        $db = $saved[(int) $a['question_id']] ?? null;
+        $dbSel = $db !== null ? $ids(json_decode((string) ($db['selected_option_ids'] ?? ''), true)) : [];
+        if ($db === null || $sel !== $dbSel || $text !== (string) ($db['answer_text'] ?? '')) {
+            $unsaved++;
+        }
+    }
+    return $unsaved;
 }
 
 /**
@@ -198,6 +243,10 @@ function gradeSession(PDO $pdo, int $sessionId): array
         }
 
         $g = gradeQuestion($pdo, $qid, $selected, $ans['answer_text']);
+        if ($g['answered'] && $g['is_correct'] === null) {
+            // Dinilai manual: pertahankan poin yang sudah diberikan guru (0 bila belum dinilai)
+            $g['poin_diperoleh'] = min($poin, (float) $ans['poin_diperoleh']);
+        }
         if (!$g['answered']) {
             $jumlahKosong++;
         } elseif ($g['is_correct'] === 1) {
@@ -308,7 +357,7 @@ function recomputeResult(PDO $pdo, int $sessionId, bool $markGraded = true): voi
  * Diberi jeda $graceSeconds setelah batas waktu agar pengiriman dari perangkat santri
  * (yang membawa jawaban terakhir) didahulukan. Dijalankan paling sering sekali per menit.
  */
-function finalizeExpiredSessions(PDO $pdo, int $graceSeconds = 180): int
+function finalizeExpiredSessions(PDO $pdo, int $graceSeconds = SUBMIT_LATE_SECONDS + 60): int
 {
     $stamp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'cbt_finalize_' . hash('sha256', __DIR__) . '.ts';
     if (is_file($stamp) && time() - (int) @filemtime($stamp) < 60) {
