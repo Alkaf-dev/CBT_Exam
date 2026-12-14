@@ -269,7 +269,7 @@ try {
     [$st, $res] = http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examOpen, 'student_id' => $studentId, 'menit' => 15], $a);
     $sess = $pdo->query("SELECT status FROM exam_sessions WHERE id = $sessionId")->fetchColumn();
     $sisaResult = (int) $pdo->query("SELECT COUNT(*) FROM exam_results WHERE session_id = $sessionId")->fetchColumn();
-    check('Buka lagi: sesi aktif kembali dengan sisa waktu 15 menit', $st === 200 && $sess === 'in_progress' && $sisaResult === 0 && abs(($res['data']['sisa_detik'] ?? 0) - 900) <= 5, "status $st, sesi $sess, sisa " . ($res['data']['sisa_detik'] ?? '-'));
+    check('Buka lagi: sesi aktif kembali dengan sisa waktu 15 menit', $st === 200 && $sess === 'in_progress' && $sisaResult === 1 && abs(($res['data']['sisa_detik'] ?? 0) - 900) <= 5, "status $st, sesi $sess, sisa " . ($res['data']['sisa_detik'] ?? '-'));
     [$st, $res] = http('POST', "$base/exams/monitor.php", ['action' => 'add_time', 'exam_id' => $examOpen, 'student_id' => $studentId, 'menit' => 5], $a);
     [$st2, $res2] = http('GET', "$base/sessions/time.php?session_id=$sessionId", null, $s);
     check('Tambah waktu 5 menit terlihat oleh santri', $st === 200 && $st2 === 200 && abs(($res2['data']['remaining_seconds'] ?? 0) - 1200) <= 5, "status $st/$st2, sisa " . ($res2['data']['remaining_seconds'] ?? '-'));
@@ -555,11 +555,27 @@ try {
     check('Jawaban berbeda sesudah ujian selesai ditolak, nilai tetap', $st === 409 && $nilaiLate() === 25.0 && $teks() === 'jawaban jaringan lambat', "status $st, nilai " . $nilaiLate());
     // Buka lagi: esai yang tidak diubah tetap membawa poin dari guru
     http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examLate, 'student_id' => $studentId, 'menit' => 10], $a);
+    check('Buka lagi: nilai & jawaban esai tetap ada sebelum santri masuk', $nilaiLate() === 25.0 && $teks() === 'jawaban jaringan lambat', 'nilai ' . $nilaiLate());
+    $koreksi = function () use ($base, $examLate, &$a): array {
+        [, $r] = http('GET', "$base/sessions/grading.php?exam_id=$examLate", null, $a);
+        return $r['data']['soal'][0] ?? [];
+    };
+    $k = $koreksi();
+    check('Buka lagi: santri tetap tampil di Koreksi beserta nilainya', (float) ($k['jawaban'][0]['poin'] ?? -1) === 25.0 && ($k['belum_dinilai'] ?? -1) === 0, json_encode($k['jawaban'] ?? null));
+    http('POST', "$base/sessions/grading.php", ['exam_id' => $examLate, 'question_id' => $qLate, 'grades' => [['session_id' => $sLate, 'poin' => 25]]], $a);
+    check('Koreksi guru tidak menutup ujian yang sedang dibuka lagi', $statusLate() === 'in_progress', $statusLate());
     [$st] = $kirim('jawaban jaringan lambat');
-    check('Buka lagi: poin esai yang tidak diubah tidak hilang', $st === 200 && $nilaiLate() === 25.0, "status $st, nilai " . $nilaiLate());
+    check('Buka lagi: poin esai yang tidak diubah tidak hilang', $st === 200 && $nilaiLate() === 25.0 && $statusLate() === 'graded', "status $st, nilai " . $nilaiLate());
     http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examLate, 'student_id' => $studentId, 'menit' => 10], $a);
     [$st] = $kirim('jawaban diperbaiki');
-    check('Buka lagi: esai yang diubah dinilai ulang dari nol', $st === 200 && $nilaiLate() === 0.0 && $teks() === 'jawaban diperbaiki', "status $st, nilai " . $nilaiLate());
+    $k = $koreksi();
+    check('Buka lagi: esai yang diubah ditandai belum dinilai, poin lama tetap sementara', $st === 200 && $nilaiLate() === 25.0 && $teks() === 'jawaban diperbaiki' && ($k['belum_dinilai'] ?? 0) === 1, "status $st, nilai " . $nilaiLate());
+    // Poin Pilgan yang diubah manual oleh guru
+    http('PUT', "$base/sessions/results.php", ['session_id' => $sessIt, 'grades' => [['question_id' => $qIt, 'poin_diperoleh' => 7]]], $a);
+    http('POST', "$base/exams/monitor.php", ['action' => 'reopen', 'exam_id' => $examIt, 'student_id' => $studentId, 'menit' => 10], $a);
+    [$st] = http('POST', "$base/sessions/submit.php", ['session_id' => $sessIt, 'answers' => [['question_id' => $qIt, 'selected_option_ids' => [$optIt]], ['question_id' => $qIt2, 'answer_text' => 'CPU']]], $s);
+    $nIt = (float) $pdo->query("SELECT nilai FROM exam_results WHERE session_id = $sessIt")->fetchColumn();
+    check('Buka lagi: Pilgan (7, diubah guru) + Essai 20 + Praktek 45 tetap utuh', $st === 200 && $nIt === 72.0, "status $st, nilai $nIt");
 
     echo PHP_EOL . "Reset ujian" . PHP_EOL;
     $pdo->prepare("INSERT INTO exam_violations (exam_id, student_id, violation_type, description) VALUES (?, ?, 'TAB_SWITCH', 'uji reset')")->execute([$examIt, $studentId]);

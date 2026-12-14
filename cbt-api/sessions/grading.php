@@ -16,6 +16,10 @@ $httpMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 // Jawaban "manual" = esai, atau isian tanpa kunci jawaban
 const MANUAL_SQL = "(q.tipe = 'esai' OR (q.tipe = 'isian' AND (q.kunci_text IS NULL OR TRIM(q.kunci_text) = '')))";
+// Sesi yang bisa dikoreksi: sudah dikumpulkan, atau sudah pernah dikumpulkan lalu dibuka lagi
+// tetapi santrinya belum masuk (jawaban & nilainya harus tetap terlihat)
+const GRADABLE_SQL = "(s.status IN ('submitted','graded') OR (s.status = 'in_progress' AND s.resume_seconds > 0
+    AND EXISTS (SELECT 1 FROM exam_results r WHERE r.session_id = s.id)))";
 const ANSWERED_SQL = "(a.answer_text IS NOT NULL AND TRIM(a.answer_text) <> '')";
 
 $examId = (int) ($httpMethod === 'GET' ? ($_GET['exam_id'] ?? 0) : input('exam_id', 0));
@@ -41,7 +45,7 @@ if ($httpMethod === 'GET') {
     $ans = db()->prepare("SELECT a.session_id, a.question_id, a.answer_text, a.poin_diperoleh, a.is_correct, a.graded_by,
             st.nis, u.nama_lengkap, c.name AS kelas
         FROM exam_answers a
-        JOIN exam_sessions s ON s.id = a.session_id AND s.status IN ('submitted','graded')
+        JOIN exam_sessions s ON s.id = a.session_id AND " . GRADABLE_SQL . "
         JOIN students st ON st.id = s.student_id
         JOIN users u ON u.id = st.user_id
         LEFT JOIN classes c ON c.id = st.class_id
@@ -116,7 +120,7 @@ $maxP = (float) $question['poin'];
 $pending = db()->prepare("SELECT COUNT(*) FROM exam_answers a JOIN questions q ON q.id = a.question_id
     WHERE a.session_id = ? AND a.graded_by IS NULL AND " . MANUAL_SQL . " AND " . ANSWERED_SQL);
 $upd = db()->prepare('UPDATE exam_answers SET poin_diperoleh = ?, is_correct = ?, graded_by = ? WHERE session_id = ? AND question_id = ?');
-$sessChk = db()->prepare("SELECT id FROM exam_sessions WHERE id = ? AND exam_id = ? AND status IN ('submitted','graded') LIMIT 1");
+$sessChk = db()->prepare("SELECT s.id FROM exam_sessions s WHERE s.id = ? AND s.exam_id = ? AND " . GRADABLE_SQL . " LIMIT 1");
 
 $saved = 0;
 db()->beginTransaction();

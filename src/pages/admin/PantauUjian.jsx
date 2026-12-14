@@ -62,11 +62,11 @@ function TimeDialog({ target, onClose, onConfirm, busy }) {
         <h2 id="judul-waktu" className="text-xl font-semibold">{bulk ? `Buka lagi ujian ${target.rows.length} santri` : susulan ? 'Buka ujian susulan' : reopen ? 'Buka lagi ujian' : 'Tambah waktu'}</h2>
         <p className="text-sm text-th-grey">
           {bulk
-            ? <>Ujian dibuka untuk <b className="text-ink">{target.rows.length} santri</b>{target.rows.length <= 6 && <> ({target.rows.map((r) => r.nama).join(', ')})</>}. Jawaban yang sudah ada tetap tersimpan; santri yang belum ikut mendapat ujian susulan. Waktu mengerjakan baru mulai berjalan saat masing-masing santri masuk ke ujian.{target.rows.some((r) => r.status === 'tersuspend') && ' Akun yang tersuspend juga diaktifkan kembali.'}</>
+            ? <>Ujian dibuka untuk <b className="text-ink">{target.rows.length} santri</b>{target.rows.length <= 6 && <> ({target.rows.map((r) => r.nama).join(', ')})</>}. Jawaban dan nilai yang sudah ada (Pilgan, Essai, Praktek) tidak dihapus; santri yang belum ikut mendapat ujian susulan. Waktu mengerjakan baru mulai berjalan saat masing-masing santri masuk ke ujian.{target.rows.some((r) => r.status === 'tersuspend') && ' Akun yang tersuspend juga diaktifkan kembali.'}</>
             : susulan
             ? <><b className="text-ink">{target.row.nama}</b> belum mengerjakan <b className="text-ink">{target.row.mapel}</b>. Ujian dibuka khusus untuknya walau jadwal sudah lewat. Waktu mengerjakan baru mulai berjalan saat santri masuk ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
             : reopen
-            ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban yang sudah ada tetap tersimpan, nilainya dihitung ulang setelah dikumpulkan kembali. Waktu mengerjakan baru mulai berjalan saat santri masuk lagi ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
+            ? <>Ujian <b className="text-ink">{target.row.nama}</b> dibuka lagi. Jawaban dan nilai yang sudah ada (Pilgan, Essai, Praktek) tidak dihapus; hanya jawaban yang diubah santri yang dinilai ulang. Waktu mengerjakan baru mulai berjalan saat santri masuk lagi ke ujian.{target.row.status === 'tersuspend' && ' Akunnya juga diaktifkan kembali.'}</>
             : <>Sisa waktu <b className="text-ink">{target.row.nama}</b> ditambah. Layar santri ikut diperbarui dalam ±30 detik.</>}
         </p>
         <fieldset className="flex flex-col gap-2">

@@ -63,34 +63,48 @@ function gradeQuestion(PDO $pdo, int $questionId, array $selectedOptionIds, ?str
  */
 function saveAnswer(PDO $pdo, int $sessionId, int $examId, int $questionId, mixed $selected, mixed $answerText): bool
 {
-    $chk = $pdo->prepare('SELECT id FROM questions WHERE id = ? AND exam_id = ? LIMIT 1');
-    $chk->execute([$questionId, $examId]);
-    if (!$chk->fetch()) {
+    $chk = $pdo->prepare('SELECT q.id, a.id AS answer_id, a.selected_option_ids, a.answer_text, a.poin_diperoleh
+                          FROM questions q LEFT JOIN exam_answers a ON a.question_id = q.id AND a.session_id = ?
+                          WHERE q.id = ? AND q.exam_id = ? LIMIT 1');
+    $chk->execute([$sessionId, $questionId, $examId]);
+    $old = $chk->fetch();
+    if (!$old) {
         return false;
     }
 
-    if (is_array($selected)) {
-        $selectedJson = json_encode(array_values(array_map('intval', $selected)), JSON_UNESCAPED_UNICODE);
-    } elseif ($selected === '' || $selected === null) {
-        $selectedJson = null;
-    } else {
-        $selectedJson = json_encode([(int) $selected], JSON_UNESCAPED_UNICODE);
-    }
+    $selectedIds = answerOptionIds($selected);
+    $selectedJson = ($selected === '' || $selected === null) ? null : json_encode($selectedIds);
     $answerText = ($answerText === null || $answerText === '') ? null : (string) $answerText;
 
-    $selectedIds = $selectedJson !== null ? (json_decode($selectedJson, true) ?: []) : [];
-    $g = gradeQuestion($pdo, $questionId, $selectedIds, $answerText);
+    // Jawaban sama persis dengan yang tersimpan: jangan sentuh, agar nilai dari guru tetap utuh
+    if ($old['answer_id'] !== null
+        && answerOptionIds(json_decode((string) ($old['selected_option_ids'] ?? ''), true)) === $selectedIds
+        && (string) ($old['answer_text'] ?? '') === (string) $answerText) {
+        return true;
+    }
 
-    // Satu query atomik (unique key session_id + question_id) agar tidak bentrok dengan request lain.
-    // Jawaban yang dinilai manual (is_correct NULL) dan teksnya tidak berubah: poin dari guru tetap.
-    // poin_diperoleh harus diisi sebelum answer_text (MySQL memproses SET berurutan).
+    $g = gradeQuestion($pdo, $questionId, $selectedIds, $answerText);
+    if ($g['answered'] && $g['is_correct'] === null && $old['answer_id'] !== null) {
+        // Essai yang diubah santri: poin lama dipertahankan sementara, tetapi graded_by dikosongkan
+        // sehingga muncul lagi sebagai "belum dinilai" di Koreksi
+        $g['poin_diperoleh'] = (float) $old['poin_diperoleh'];
+    }
+
+    // Satu query atomik (unique key session_id + question_id) agar tidak bentrok dengan request lain
     $pdo->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct)
                    VALUES (?, ?, ?, ?, ?, ?)
-                   ON DUPLICATE KEY UPDATE
-                       poin_diperoleh = IF(VALUES(is_correct) IS NULL AND BINARY answer_text <=> BINARY VALUES(answer_text), poin_diperoleh, VALUES(poin_diperoleh)),
-                       selected_option_ids = VALUES(selected_option_ids), answer_text = VALUES(answer_text), is_correct = VALUES(is_correct), updated_at = NOW()')
+                   ON DUPLICATE KEY UPDATE selected_option_ids = VALUES(selected_option_ids), answer_text = VALUES(answer_text),
+                       poin_diperoleh = VALUES(poin_diperoleh), is_correct = VALUES(is_correct), graded_by = NULL, updated_at = NOW()')
         ->execute([$sessionId, $questionId, $selectedJson, $answerText, $g['poin_diperoleh'], $g['is_correct']]);
     return true;
+}
+
+/** Daftar id opsi yang dipilih, terurut (urutan klik tidak berpengaruh). */
+function answerOptionIds(mixed $selected): array
+{
+    $ids = array_map('intval', is_array($selected) ? array_values($selected) : (($selected === null || $selected === '') ? [] : [$selected]));
+    sort($ids);
+    return $ids;
 }
 
 /**
@@ -105,23 +119,18 @@ function countUnsavedAnswers(PDO $pdo, int $sessionId, array $answers): int
     foreach ($stmt->fetchAll() as $r) {
         $saved[(int) $r['question_id']] = $r;
     }
-    $ids = function (mixed $v): array {
-        $list = array_map('intval', is_array($v) ? $v : (($v === null || $v === '') ? [] : [$v]));
-        sort($list);
-        return $list;
-    };
     $unsaved = 0;
     foreach ($answers as $a) {
         if (!is_array($a) || (int) ($a['question_id'] ?? 0) <= 0) {
             continue;
         }
-        $sel = $ids($a['selected_option_ids'] ?? null);
+        $sel = answerOptionIds($a['selected_option_ids'] ?? null);
         $text = (string) ($a['answer_text'] ?? '');
         if (!$sel && trim($text) === '') {
             continue;
         }
         $db = $saved[(int) $a['question_id']] ?? null;
-        $dbSel = $db !== null ? $ids(json_decode((string) ($db['selected_option_ids'] ?? ''), true)) : [];
+        $dbSel = $db !== null ? answerOptionIds(json_decode((string) ($db['selected_option_ids'] ?? ''), true)) : [];
         if ($db === null || $sel !== $dbSel || $text !== (string) ($db['answer_text'] ?? '')) {
             $unsaved++;
         }
@@ -216,6 +225,8 @@ function gradeSession(PDO $pdo, int $sessionId): array
     $jumlahBenar = 0;
     $jumlahSalah = 0;
     $jumlahKosong = 0;
+    $sudahDikoreksi = false;
+    $perluKoreksi = false;
 
     $updAns = $pdo->prepare('UPDATE exam_answers SET poin_diperoleh = ?, is_correct = ? WHERE id = ?');
     $upsertAns = $pdo->prepare('INSERT INTO exam_answers (session_id, question_id, selected_option_ids, answer_text, poin_diperoleh, is_correct)
@@ -243,9 +254,15 @@ function gradeSession(PDO $pdo, int $sessionId): array
         }
 
         $g = gradeQuestion($pdo, $qid, $selected, $ans['answer_text']);
-        if ($g['answered'] && $g['is_correct'] === null) {
-            // Dinilai manual: pertahankan poin yang sudah diberikan guru (0 bila belum dinilai)
+        if ($ans['graded_by'] !== null) {
+            // Sudah dinilai guru (termasuk Pilgan yang poinnya diubah manual): jangan ditimpa
+            $g['poin_diperoleh'] = (float) $ans['poin_diperoleh'];
+            $g['is_correct'] = $ans['is_correct'] !== null ? (int) $ans['is_correct'] : null;
+            $sudahDikoreksi = true;
+        } elseif ($g['answered'] && $g['is_correct'] === null) {
+            // Dinilai manual tetapi belum dikoreksi (lagi): pertahankan poin yang ada
             $g['poin_diperoleh'] = min($poin, (float) $ans['poin_diperoleh']);
+            $perluKoreksi = true;
         }
         if (!$g['answered']) {
             $jumlahKosong++;
@@ -269,8 +286,9 @@ function gradeSession(PDO $pdo, int $sessionId): array
     $nilai = round($totalPoin, 2);
     $status = nilaiStatus($totalPoin, $maxPoin, $kkm);
 
-    $pdo->prepare("UPDATE exam_sessions SET status = 'submitted', submitted_at = COALESCE(submitted_at, NOW()) WHERE id = ? AND status = 'in_progress'")
-        ->execute([$sessionId]);
+    // Dibuka lagi tanpa mengubah jawaban yang sudah dikoreksi: koreksinya tetap dianggap selesai
+    $pdo->prepare("UPDATE exam_sessions SET status = ?, submitted_at = COALESCE(submitted_at, NOW()) WHERE id = ? AND status = 'in_progress'")
+        ->execute([$sudahDikoreksi && !$perluKoreksi ? 'graded' : 'submitted', $sessionId]);
 
     $existing = $pdo->prepare('SELECT id FROM exam_results WHERE session_id = ? LIMIT 1');
     $existing->execute([$sessionId]);
@@ -347,7 +365,8 @@ function recomputeResult(PDO $pdo, int $sessionId, bool $markGraded = true): voi
     }
 
     if ($markGraded) {
-        $pdo->prepare("UPDATE exam_sessions SET status = 'graded' WHERE id = ?")->execute([$sessionId]);
+        // Sesi yang sedang dibuka lagi tidak boleh tertutup karena guru menyimpan nilai
+        $pdo->prepare("UPDATE exam_sessions SET status = 'graded' WHERE id = ? AND status <> 'in_progress'")->execute([$sessionId]);
     }
 }
 

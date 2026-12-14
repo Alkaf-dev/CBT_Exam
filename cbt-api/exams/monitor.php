@@ -91,11 +91,9 @@ if ($httpMethod === 'POST') {
             if ($unsuspend && !canManageUser($user, (int) $student['user_id'])) {
                 fail('Akun santri ini sedang disuspend. Minta Admin mengaktifkannya terlebih dahulu.', 403);
             }
-            // Nilai praktek (mapel IT) disimpan di baris hasil: baris itu dipertahankan agar tidak
-            // hilang, dan dihitung ulang saat santri mengumpulkan lagi
-            db()->prepare('DELETE FROM exam_results WHERE session_id = ? AND poin_praktek IS NULL')->execute([$sid]);
-            // Jawaban bisa berubah: koreksi manual sebelumnya perlu dinilai ulang
-            db()->prepare('UPDATE exam_answers SET graded_by = NULL WHERE session_id = ?')->execute([$sid]);
+            // ATURAN: "Buka lagi" tidak pernah menghapus jawaban maupun nilai Pilgan, Essai, atau
+            // Praktek. Hasil lama tetap tampil dan dihitung ulang saat santri mengumpulkan lagi;
+            // hanya jawaban yang benar-benar diubah santri yang perlu dinilai ulang (lihat saveAnswer).
             db()->prepare("UPDATE exam_sessions SET status = 'in_progress', submitted_at = NULL WHERE id = ?")->execute([$sid]);
             if ($unsuspend) {
                 db()->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ?")->execute([(int) $student['user_id']]);
