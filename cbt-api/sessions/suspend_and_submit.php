@@ -34,8 +34,9 @@ if ($session['status'] !== 'in_progress') {
     ok(['suspended' => false], 'Ujian sudah dikirim sebelumnya.');
 }
 
-$violationType = trim((string) input('violation_type', 'UNKNOWN')) ?: 'UNKNOWN';
-$description = trim((string) input('description', ''));
+// Dipotong sesuai panjang kolom agar catatan pelanggaran tidak gagal tersimpan
+$violationType = mb_substr(trim((string) input('violation_type', 'UNKNOWN')) ?: 'UNKNOWN', 0, 50);
+$description = mb_substr(trim((string) input('description', '')), 0, 255);
 
 db()->beginTransaction();
 try {

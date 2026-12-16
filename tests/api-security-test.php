@@ -627,6 +627,10 @@ try {
         && !in_array($examIt, array_map(fn($u) => (int) $u['id'], $res['data']['ujian'] ?? []), true), "status $st, " . json_encode($gExams));
     [$st] = http('GET', "$base/admin/violations.php", null, $s);
     check('Santri tidak bisa melihat riwayat pelanggaran', $st === 403, "status $st");
+    $sessBaru = (int) $pdo->query("SELECT id FROM exam_sessions WHERE exam_id = $examIt AND student_id = $studentId AND status = 'in_progress' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    [$st] = http('POST', "$base/sessions/suspend_and_submit.php", ['session_id' => $sessBaru, 'violation_type' => 'SCREEN_OFF_LIKELY', 'description' => 'Kemungkinan layar mati otomatis · ' . str_repeat('keterangan panjang ', 30)], $s);
+    $vBaru = $pdo->query("SELECT violation_type, CHAR_LENGTH(description) AS n FROM exam_violations WHERE session_id = $sessBaru ORDER BY id DESC LIMIT 1")->fetch() ?: [];
+    check('Pelanggaran dengan keterangan panjang tetap tercatat (dipotong 255 huruf)', $st === 200 && ($vBaru['violation_type'] ?? '') === 'SCREEN_OFF_LIKELY' && (int) ($vBaru['n'] ?? 0) === 255, "status $st, " . json_encode($vBaru));
     [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt], $a);
     check('Reset semua santri', $st === 200 && (int) $pdo->query("SELECT COUNT(*) FROM exam_sessions WHERE exam_id = $examIt")->fetchColumn() === 0, "status $st");
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);

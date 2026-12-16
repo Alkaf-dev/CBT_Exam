@@ -6,7 +6,8 @@ import { apiRequest } from '../../api/client'
 const JENIS = [
   [['EXIT_FULLSCREEN'], 'Keluar dari layar penuh'],
   [['NOT_FULLSCREEN'], 'Tidak dalam layar penuh'],
-  [['TAB_SWITCH'], 'Pindah tab / jendela'],
+  [['SCREEN_OFF_LIKELY'], 'Kemungkinan layar mati otomatis'],
+  [['TAB_SWITCH'], 'Pindah aplikasi / tab'],
   [['ALWAYS_ACTIVE_BYPASS', 'BACKGROUND_THROTTLE'], 'Ujian dibiarkan di latar belakang'],
   [['SPLIT_SCREEN'], 'Layar dibagi dua (split screen)'],
   [['DEVTOOLS_OPEN', 'SHORTCUT_DEVTOOLS'], 'Membuka alat pengembang (DevTools)'],

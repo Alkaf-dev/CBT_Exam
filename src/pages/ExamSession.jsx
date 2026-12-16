@@ -32,6 +32,21 @@ const mapSoal = (soal) => ({
 
 const kelasRomawi = { 10: 'X', 11: 'XI', 12: 'XII' }
 
+
+// Santri tidak menyentuh layar selama ini lalu halaman ujian tidak terlihat → dicatat "kemungkinan layar mati"
+const LAYAR_MATI_DETIK = 15
+
+// Keterangan tambahan untuk catatan pelanggaran: jeda sejak sentuhan terakhir, jenis perangkat, baterai
+function konteksPerangkat(lastInteract, battery) {
+  const parts = [`terakhir disentuh ${Math.max(0, Math.round((Date.now() - lastInteract) / 1000))} detik sebelumnya`]
+  const mobile = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent)
+  parts.push(mobile ? 'HP/tablet' : 'laptop/PC')
+  if (battery && typeof battery.level === 'number') {
+    parts.push(`baterai ${Math.round(battery.level * 100)}%${battery.charging ? ', sedang dicas' : ', tidak dicas'}`)
+  }
+  return parts.join(' · ')
+}
+
 export default function ExamSession() {
   const navigate = useNavigate()
   const transitionNavigate = useTransitionNavigate()
@@ -73,6 +88,10 @@ export default function ExamSession() {
   const [isOffline, setIsOffline] = useState(!navigator.onLine)
   const [isSyncing, setIsSyncing] = useState(false)
   const isPunishingRef = useRef(false)
+  // Untuk catatan pelanggaran yang lebih rinci: kapan santri terakhir menyentuh layar / mengetik,
+  // dan info baterai (jika browser mendukung)
+  const lastInteractRef = useRef(0)
+  const batteryRef = useRef(null)
   // true selama/sesudah submit: pengawas tidak boleh menghukum ujian yang sedang/sudah dikirim
   const isSubmittingRef = useRef(false)
   // true sejak santri menekan Submit sampai memilih "Kembali ke Soal". Selama itu pelanggaran
@@ -189,11 +208,12 @@ export default function ExamSession() {
       return
     }
     isPunishingRef.current = true
+    const keteranganLengkap = `${description || type} · ${konteksPerangkat(lastInteractRef.current, batteryRef.current)}`.slice(0, 250)
 
     try {
       const res = await apiRequest('/sessions/suspend_and_submit.php', {
         method: 'POST',
-        body: { session_id: sessionId, violation_type: type, description },
+        body: { session_id: sessionId, violation_type: type, description: keteranganLengkap },
       })
       // Backup lokal sengaja TIDAK dihapus: permintaan ini tidak membawa jawaban, jadi jawaban yang
       // belum sempat terkirim hanya ada di perangkat ini dan dipulihkan saat pengawas membuka lagi.
@@ -285,8 +305,26 @@ export default function ExamSession() {
     const onVisibilityOrBlur = () => {
       if (!isGuardActive()) return
       if (document.hidden) {
-        triggerViolationSuspend('TAB_SWITCH', 'Santri berpindah tab atau meminimalkan jendela ujian')
+        // Browser tidak memberi tahu PENYEBAB halaman tidak terlihat. Perkiraan: bila santri sudah
+        // lama tidak menyentuh layar, kemungkinan besar layar mati sendiri (batas waktu layar HP
+        // paling cepat ±15 detik). Hukuman tetap sama; hanya catatannya yang dibedakan.
+        const diamDetik = (Date.now() - lastInteractRef.current) / 1000
+        if (diamDetik >= LAYAR_MATI_DETIK) {
+          triggerViolationSuspend('SCREEN_OFF_LIKELY', 'Kemungkinan layar mati otomatis (lama tidak disentuh sebelum halaman ujian tidak terlihat)')
+        } else {
+          triggerViolationSuspend('TAB_SWITCH', 'Halaman ujian tidak terlihat: pindah aplikasi/tab, menekan tombol power, atau membuka notifikasi')
+        }
       }
+    }
+    const tandaiInteraksi = () => {
+      lastInteractRef.current = Date.now()
+    }
+    lastInteractRef.current = Date.now()
+    const EVENT_INTERAKSI = ['pointerdown', 'touchstart', 'keydown', 'wheel', 'scroll']
+    EVENT_INTERAKSI.forEach((ev) => window.addEventListener(ev, tandaiInteraksi, { capture: true, passive: true }))
+    // BatteryManager selalu diperbarui browser, jadi cukup diambil sekali
+    if (!batteryRef.current && typeof navigator.getBattery === 'function') {
+      navigator.getBattery().then((b) => { batteryRef.current = b }).catch(() => {})
     }
 
     let anomaliBeruntun = 0
@@ -317,6 +355,7 @@ export default function ExamSession() {
       document.removeEventListener('fullscreenchange', onFullscreenChange)
       document.removeEventListener('visibilitychange', onVisibilityOrBlur)
       window.removeEventListener('blur', onVisibilityOrBlur)
+      EVENT_INTERAKSI.forEach((ev) => window.removeEventListener(ev, tandaiInteraksi, { capture: true }))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, isFullscreenConfirmed, sessionId, isAdminPreview])
