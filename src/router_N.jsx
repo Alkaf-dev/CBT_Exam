@@ -47,6 +47,7 @@ export const router = createBrowserRouter([
               { path: 'daftar-ujian/:examId', lazy: lazyPage(() => import('./pages/admin/EditSoal')) },
               { path: 'daftar-ujian/:examId/koreksi', lazy: lazyPage(() => import('./pages/admin/KoreksiSoal')) },
               { path: 'pantau-ujian', lazy: lazyPage(() => import('./pages/admin/PantauUjian')) },
+              { path: 'riwayat-pelanggaran', lazy: lazyPage(() => import('./pages/admin/RiwayatPelanggaran')) },
               { path: 'daftar-nilai', lazy: lazyPage(() => import('./pages/admin/DataSiswa'), { mode: 'nilai' }) },
               { path: 'user', lazy: lazyPage(() => import('./pages/admin/DataUser')) },
               { path: 'data-master', lazy: lazyPage(() => import('./pages/admin/DataMaster')) },

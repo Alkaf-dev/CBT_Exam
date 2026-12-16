@@ -6,6 +6,7 @@ const adminNavigationLinks = [
   { title: 'Dashboard', icon: 'fi-rr-house-blank', activeIcon: 'fi-sr-house-blank', to: '/admin', end: true },
   { title: 'Daftar Ujian', icon: 'fi-rr-clipboard', activeIcon: 'fi-sr-clipboard', to: '/admin/daftar-ujian', badgeKey: 'ujian' },
   { title: 'Pantau Ujian', icon: 'fi-rr-screen', activeIcon: 'fi-sr-screen', to: '/admin/pantau-ujian', badgeKey: 'pantau' },
+  { title: 'Riwayat Pelanggaran', icon: 'fi-rr-shield-exclamation', activeIcon: 'fi-sr-shield-exclamation', to: '/admin/riwayat-pelanggaran' },
   { title: 'Daftar Nilai', icon: 'fi-rr-assept-document', activeIcon: 'fi-sr-aspept-document', to: '/admin/daftar-nilai' },
   { title: 'Santri & Guru', icon: 'fi-rr-user', activeIcon: 'fi-sr-user', to: '/admin/daftar-siswa', badgeKey: 'santri' },
   { title: 'Akun & Role', icon: 'fi-rr-users', activeIcon: 'fi-sr-users', to: '/admin/user', roles: ['super_admin', 'admin'], badgeKey: 'akun' },

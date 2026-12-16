@@ -170,7 +170,7 @@ if ($method === 'POST' && input('action') === 'reset') {
             // Akun yang tersuspend karena pelanggaran di ujian ini diaktifkan kembali
             $sus = $pdo->query("SELECT DISTINCT u.id FROM exam_violations v JOIN students st ON st.id = v.student_id
                                 JOIN users u ON u.id = st.user_id
-                                WHERE v.exam_id = $id AND u.status = 'suspended'" . str_replace('student_id', 'v.student_id', $stFilter))
+                                WHERE v.exam_id = $id AND v.is_resolved = 0 AND u.status = 'suspended'" . str_replace('student_id', 'v.student_id', $stFilter))
                 ->fetchAll(PDO::FETCH_COLUMN);
             $act = $pdo->prepare("UPDATE users SET status = 'active', updated_at = NOW() WHERE id = ?");
             foreach ($sus as $uid) {
@@ -187,7 +187,9 @@ if ($method === 'POST' && input('action') === 'reset') {
                 $pdo->exec("DELETE FROM exam_sessions WHERE id IN ($in)");
             }
             $pdo->exec("DELETE FROM exam_results WHERE exam_id = $id$stFilter");
-            $pdo->exec("DELETE FROM exam_violations WHERE exam_id = $id$stFilter");
+            // Riwayat pelanggaran tidak dihapus: hanya ditandai sudah direset, agar tetap bisa dilihat
+            // di menu Riwayat Pelanggaran dan tidak dihitung lagi di Pantau Ujian.
+            $pdo->exec("UPDATE exam_violations SET is_resolved = 1 WHERE exam_id = $id AND is_resolved = 0$stFilter");
             return count($sids);
         });
     } catch (Throwable $e) {

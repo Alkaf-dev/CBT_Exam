@@ -588,14 +588,45 @@ try {
     check('Reset sebagian tanpa santri dipilih ditolak', $st === 400 || $st === 422, "status $st");
     [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt, 'student_ids' => [$studentId]], $a);
     $sisa = (int) $pdo->query("SELECT (SELECT COUNT(*) FROM exam_sessions WHERE exam_id = $examIt) + (SELECT COUNT(*) FROM exam_results WHERE exam_id = $examIt)
-                               + (SELECT COUNT(*) FROM exam_violations WHERE exam_id = $examIt) + (SELECT COUNT(*) FROM exam_answers WHERE session_id = $sessIt)")->fetchColumn();
+                               + (SELECT COUNT(*) FROM exam_answers WHERE session_id = $sessIt)")->fetchColumn();
     $userStatus = (string) $pdo->query("SELECT status FROM users WHERE id = $santriUser")->fetchColumn();
-    check('Reset menghapus sesi, jawaban, nilai & pelanggaran santri', $st === 200 && $sisa === 0 && ($res['data']['sesi_dihapus'] ?? 0) === 1, "status $st, sisa $sisa");
+    check('Reset menghapus sesi, jawaban & nilai santri', $st === 200 && $sisa === 0 && ($res['data']['sesi_dihapus'] ?? 0) === 1, "status $st, sisa $sisa");
+    $vReset = $pdo->query("SELECT COUNT(*) AS n, MIN(is_resolved) AS r FROM exam_violations WHERE exam_id = $examIt AND student_id = $studentId")->fetch();
+    check('Reset TIDAK menghapus riwayat pelanggaran (ditandai sudah direset)', (int) $vReset['n'] === 1 && (int) $vReset['r'] === 1, json_encode($vReset));
     check('Reset mengaktifkan kembali akun yang tersuspend di ujian itu', $userStatus === 'active' && ($res['data']['santri_diaktifkan'] ?? 0) === 1, $userStatus);
     $s = [];
     http('POST', "$base/auth/login.php", ['identifier' => "{$tag}_santri", 'password' => $pw], $s);
     [$st, $res] = http('POST', "$base/sessions/start.php", ['exam_id' => $examIt], $s);
     check('Santri bisa mengerjakan lagi setelah reset', $st === 200 && (int) ($res['data']['session_id'] ?? 0) > 0, "status $st");
+    [$st, $res] = http('GET', "$base/exams/monitor.php?exam_id=$examIt", null, $a);
+    $monR = array_values(array_filter($res['data']['santri'] ?? [], fn($r) => (int) $r['student_id'] === $studentId))[0] ?? [];
+    check('Pantau Ujian: pelanggaran yang sudah direset tidak dihitung lagi', $st === 200 && (int) ($monR['pelanggaran'] ?? -1) === 0 && ($monR['status'] ?? '') === 'mengerjakan', "status $st, " . json_encode($monR['pelanggaran'] ?? null) . ' ' . ($monR['status'] ?? '-'));
+
+    echo PHP_EOL . "Riwayat pelanggaran" . PHP_EOL;
+    $pdo->prepare("INSERT INTO exam_violations (exam_id, student_id, violation_type, description) VALUES (?, ?, 'EXIT_FULLSCREEN', 'uji riwayat guru')")->execute([$guruExam, $studentId]);
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis"), null, $a);
+    $vRows = $res['data']['rows'] ?? [];
+    $vIt = array_values(array_filter($vRows, fn($r) => (int) $r['exam_id'] === $examIt))[0] ?? [];
+    check('Super Admin melihat riwayat pelanggaran semua ujian', $st === 200 && count($vRows) === 2 && ($vIt['sudah_direset'] ?? null) === true
+        && ($vIt['nama'] ?? '') === 'Uji santri' && ($vIt['kelas'] ?? '') === "$tag-A" && ($vIt['violation_type'] ?? '') === 'TAB_SWITCH' && ($vIt['description'] ?? '') === 'uji reset', "status $st, " . count($vRows) . ' baris');
+    check('Pilihan saringan ujian & kelas ikut dikirim', in_array($examIt, array_map(fn($u) => (int) $u['id'], $res['data']['ujian'] ?? []), true)
+        && in_array($classA, array_map(fn($k) => (int) $k['id'], $res['data']['kelas'] ?? []), true), 'opsi');
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis") . "&exam_id=$examIt", null, $a);
+    check('Saring per ujian', $st === 200 && count($res['data']['rows'] ?? []) === 1, "status $st");
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis") . "&class_id=$classB", null, $a);
+    check('Saring per kelas', $st === 200 && count($res['data']['rows'] ?? []) === 0, "status $st");
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis") . '&status=aktif', null, $a);
+    check('Saring hanya yang belum direset', $st === 200 && count($res['data']['rows'] ?? []) === 1 && (int) ($res['data']['rows'][0]['exam_id'] ?? 0) === $guruExam, "status $st");
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis") . '&from=2000-01-01&to=2000-01-02', null, $a);
+    check('Saring per tanggal', $st === 200 && count($res['data']['rows'] ?? []) === 0, "status $st");
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis"), null, $ad);
+    check('Admin melihat riwayat pelanggaran', $st === 200 && count($res['data']['rows'] ?? []) === 2, "status $st");
+    [$st, $res] = http('GET', "$base/admin/violations.php?q=" . urlencode("{$tag}_nis"), null, $g);
+    $gExams = array_map(fn($r) => (int) $r['exam_id'], $res['data']['rows'] ?? []);
+    check('Guru hanya melihat pelanggaran di ujian yang ia ampu', $st === 200 && $gExams === [$guruExam]
+        && !in_array($examIt, array_map(fn($u) => (int) $u['id'], $res['data']['ujian'] ?? []), true), "status $st, " . json_encode($gExams));
+    [$st] = http('GET', "$base/admin/violations.php", null, $s);
+    check('Santri tidak bisa melihat riwayat pelanggaran', $st === 403, "status $st");
     [$st, $res] = http('POST', "$base/exams/manage.php", ['action' => 'reset', 'id' => $examIt], $a);
     check('Reset semua santri', $st === 200 && (int) $pdo->query("SELECT COUNT(*) FROM exam_sessions WHERE exam_id = $examIt")->fetchColumn() === 0, "status $st");
     [$st] = http('PUT', "$base/exams/manage.php", ['id' => $guruExam, 'subject_id' => $subjectId, 'class_ids' => [$classA], 'judul' => "Ujian guru ubah $tag"], $g);

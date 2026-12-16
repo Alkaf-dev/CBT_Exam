@@ -163,8 +163,8 @@ function monitorRows(array $user, array $exam, ?int $onlyClassId = null): array
             (SELECT COUNT(*) FROM exam_answers a WHERE a.session_id = s.id
                 AND ((a.selected_option_ids IS NOT NULL AND a.selected_option_ids NOT IN ('', '[]'))
                      OR (a.answer_text IS NOT NULL AND TRIM(a.answer_text) <> ''))) AS terjawab,
-            (SELECT COUNT(*) FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id) AS pelanggaran,
-            (SELECT v.description FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id ORDER BY v.id DESC LIMIT 1) AS pelanggaran_terakhir
+            (SELECT COUNT(*) FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id AND v.is_resolved = 0) AS pelanggaran,
+            (SELECT v.description FROM exam_violations v WHERE v.exam_id = $examId AND v.student_id = st.id AND v.is_resolved = 0 ORDER BY v.id DESC LIMIT 1) AS pelanggaran_terakhir
         FROM students st
         JOIN users u ON u.id = st.user_id AND u.deleted_at IS NULL
         LEFT JOIN classes c ON c.id = st.class_id
